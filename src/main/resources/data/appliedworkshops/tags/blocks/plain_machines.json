@@ -1,0 +1,20 @@
+{
+  "values": [
+    { "id": "productivebees:bottler", "required": false },
+    "minecraft:furnace",
+    "minecraft:blast_furnace",
+    "minecraft:smoker",
+    "minecraft:barrel",
+    "minecraft:chest",
+    "minecraft:brewing_stand",
+    "minecraft:dropper",
+    "minecraft:dispenser",
+    "minecraft:hopper",
+    { "id": "mysticalagriculture:inferium_furnace", "required": false },
+    { "id": "mysticalagriculture:prudentium_furnace", "required": false },
+    { "id": "mysticalagriculture:tertium_furnace", "required": false },
+    { "id": "mysticalagriculture:imperium_furnace", "required": false },
+    { "id": "mysticalagriculture:supremium_furnace", "required": false },
+    { "id": "mysticalagriculture:awakened_supremium_furnace", "required": false }
+  ]
+}

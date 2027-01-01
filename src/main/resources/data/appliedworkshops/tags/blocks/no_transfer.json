@@ -1,0 +1,7 @@
+{
+  "values": [
+    { "id": "#productivebees:expansion_boxes", "required": false },
+    { "id": "productivebees:feeder", "required": false },
+    { "id": "xycraft_machines:hydro_pump", "required": false }
+  ]
+}

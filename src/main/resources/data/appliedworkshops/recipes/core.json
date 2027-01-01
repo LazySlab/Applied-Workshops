@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "type": "forge:nbt",
+      "item": "ae2:pattern_provider"
+    },
+    {
+      "type": "forge:nbt",
+      "item": "ae2:spatial_storage_cell_2"
+    }
+  ],
+  "result": {
+    "item": "appliedworkshops:core",
+    "count": 1
+  }
+}

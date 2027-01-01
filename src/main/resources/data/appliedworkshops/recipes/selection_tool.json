@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "key": {
+    "C": {
+      "tag": "forge:gems/certus_quartz"
+    },
+    "F": {
+      "tag": "forge:gems/fluix"
+    },
+    "I": {
+      "tag": "forge:ingots/iron"
+    }
+  },
+  "pattern": [
+    " CC",
+    " FC",
+    "I  "
+  ],
+  "result": {
+    "item": "appliedworkshops:selection_tool",
+    "count": 1
+  }
+}

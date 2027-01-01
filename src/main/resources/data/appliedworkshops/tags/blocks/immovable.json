@@ -1,0 +1,30 @@
+{
+  "values": [
+    { "id": "create:belt", "required": false },
+    { "id": "create:large_water_wheel", "required": false },
+    "minecraft:spawner",
+    "minecraft:moving_piston",
+    "minecraft:reinforced_deepslate",
+    "minecraft:suspicious_sand",
+    "minecraft:suspicious_gravel",
+    { "id": "#forge:budding", "required": false },
+    { "id": "productivetrees:pollinated_leaves", "required": false },
+    { "id": "integrateddynamics:cable", "required": false },
+    { "id": "integrateddynamics:delay", "required": false },
+    { "id": "integrateddynamics:proxy", "required": false },
+    { "id": "rftoolsbuilder:space_chamber_controller", "required": false },
+    { "id": "xnet:netcable", "required": false },
+    { "id": "xnet:connector", "required": false },
+    { "id": "xnet:advanced_connector", "required": false },
+    { "id": "xnet:facade", "required": false },
+    { "id": "laserio:laser_node", "required": false },
+    { "id": "laserio:laser_connector", "required": false },
+    { "id": "laserio:laser_connector_advanced", "required": false },
+    { "id": "pipez:item_pipe", "required": false },
+    { "id": "pipez:fluid_pipe", "required": false },
+    { "id": "pipez:energy_pipe", "required": false },
+    { "id": "pipez:gas_pipe", "required": false },
+    { "id": "pipez:universal_pipe", "required": false },
+    { "id": "refinedstorage:cable", "required": false }
+  ]
+}

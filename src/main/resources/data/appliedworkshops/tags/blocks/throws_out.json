@@ -1,0 +1,12 @@
+{
+  "values": [
+    { "id": "immersiveengineering:assembler", "required": false },
+    { "id": "immersiveengineering:auto_workbench", "required": false },
+    { "id": "immersiveengineering:bottling_machine", "required": false },
+    { "id": "immersiveengineering:crusher", "required": false },
+    { "id": "immersiveengineering:excavator", "required": false },
+    { "id": "immersiveengineering:item_batcher", "required": false },
+    { "id": "immersiveengineering:metal_press", "required": false },
+    { "id": "immersiveengineering:sawmill", "required": false }
+  ]
+}

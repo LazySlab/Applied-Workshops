@@ -1,0 +1,36 @@
+{
+  "dimensions": {
+    "minecraft:overworld": {
+      "type": "minecraft:overworld",
+      "generator": {
+        "type": "minecraft:flat",
+        "settings": {
+          "biome": "minecraft:plains", "features": false, "lakes": false, "structure_overrides": [],
+          "layers": [ {"block": "minecraft:bedrock", "height": 1}, {"block": "minecraft:dirt", "height": 2}, {"block": "minecraft:grass_block", "height": 1} ]
+        }
+      }
+    },
+    "minecraft:the_nether": {
+      "type": "minecraft:the_nether",
+      "generator": {"type":"minecraft:noise", "settings":"minecraft:nether", "biome_source":{"type":"minecraft:multi_noise", "preset":"minecraft:nether"}}
+    },
+    "minecraft:the_end": {
+      "type":"minecraft:the_end",
+      "generator":{"type":"minecraft:noise", "settings":"minecraft:end", "biome_source":{"type":"minecraft:the_end"}}
+    },
+    "compactmachines:compact_world": {
+      "type": "minecraft:overworld",
+      "generator": {
+        "type": "minecraft:flat",
+        "settings": {"biome": "minecraft:the_void", "features": false, "lakes": false, "structure_overrides": [], "layers": [{"block": "minecraft:air", "height": 1}]}
+      }
+    },
+    "appliedworkshops:rooms": {
+      "type": "minecraft:overworld",
+      "generator": {
+        "type": "minecraft:flat",
+        "settings": {"biome": "minecraft:the_void", "features": false, "lakes": false, "structure_overrides": [], "layers": [{"block": "minecraft:air", "height": 1}]}
+      }
+    }
+  }
+}
