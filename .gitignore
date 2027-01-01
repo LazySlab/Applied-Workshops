@@ -1,0 +1,15 @@
+/.gradle/
+/build/
+/run/
+/local-mods/
+/.idea/
+/.vscode/
+*.iml
+*.jar
+*.log
+*.class
+*.jfr
+*.hprof
+/out/
+/bin/
+/javac.*.args

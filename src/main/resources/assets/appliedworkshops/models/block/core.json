@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "side": "appliedworkshops:block/core_side",
+    "top": "appliedworkshops:block/core_top",
+    "bottom": "appliedworkshops:block/core_bottom"
+  }
+}

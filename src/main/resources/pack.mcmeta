@@ -1,0 +1,16 @@
+{
+  "pack": {
+    "description": "Applied Workshops",
+    "pack_format": 34,
+    "supported_formats": [34, 48]
+  },
+  "neoforge:overlays": {
+    "entries": [
+      {
+        "formats": [34, 48],
+        "directory": "with_souls",
+        "neoforge:conditions": [{ "type": "neoforge:mod_loaded", "modid": "industrialforegoingsouls" }]
+      }
+    ]
+  }
+}

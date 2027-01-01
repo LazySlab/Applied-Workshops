@@ -1,0 +1,13 @@
+{
+  "values": [
+    "minecraft:furnace",
+    "minecraft:blast_furnace",
+    "minecraft:smoker",
+    "minecraft:barrel",
+    "minecraft:chest",
+    "minecraft:brewing_stand",
+    "minecraft:dropper",
+    "minecraft:dispenser",
+    "minecraft:hopper"
+  ]
+}

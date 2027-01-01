@@ -1,0 +1,22 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "type": "neoforge:components",
+      "items": "ae2:pattern_provider",
+      "components": {},
+      "strict": true
+    },
+    {
+      "type": "neoforge:components",
+      "items": "ae2:spatial_storage_cell_2",
+      "components": {},
+      "strict": true
+    }
+  ],
+  "result": {
+    "id": "appliedworkshops:core",
+    "count": 1
+  }
+}

@@ -1,0 +1,178 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.143'
+}
+
+group = 'dev.appliedworkshops'
+version = '1.1.1'
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+def localMods = file(providers.gradleProperty('modsDir').getOrElse('local-mods'))
+def extraMods = file(providers.gradleProperty('extraModsDir').getOrElse(localMods.absolutePath))
+// One jar per mod by the start of its file name, so the same build also runs against another pack's versions.
+def jars = { File dir, String... prefixes ->
+    def all = dir.listFiles() ?: new File[0]
+    files(prefixes.collect { prefix ->
+        def found = all.findAll { it.name.startsWith(prefix) && it.name.endsWith('.jar') }
+        if (found.size() != 1) throw new GradleException("Need exactly one ${prefix}*.jar in ${dir}, found ${found*.name}")
+        found[0]
+    })
+}
+def minimal = providers.gradleProperty('minimal').isPresent()
+def benchmark = providers.gradleProperty('benchmark').isPresent()
+def testing = providers.gradleProperty('gameTests').isPresent() || benchmark
+if (benchmark) sourceSets.main.java.srcDir 'src/benchmark/java'
+if (testing) {
+    // NeoForge reflects over every GameTestHolder before filtering by namespace. Do not
+    // expose integration fixtures to the classloader in the AE2-only server profile.
+    sourceSets.main.java.srcDir 'src/gametest/java'
+    if (minimal) {
+        def baseTests = ['AssetTests.java', 'PlacementTests.java', 'CoreActionsTests.java', 'SupplyTests.java', 'NetworkPowerTests.java', 'PickupTests.java', 'RowsTests.java', 'CardTests.java', 'OrderTests.java', 'AccessTests.java', 'AutoRig.java', 'Cpu.java']
+        sourceSets.main.java.exclude { file ->
+            !file.directory && file.file.toPath().startsWith(project.file('src/gametest/java').toPath()) && !baseTests.contains(file.name)
+        }
+    }
+    // -Ponly=AutoTests,SetTests runs just those suites while working on them, plus the three whose rigs they share.
+    def only = providers.gradleProperty('only').getOrElse('').tokenize(',')
+    if (only) only.addAll(['AssetTests', 'ResourceTests', 'ResourceCpuTests'])
+    if (only) sourceSets.main.java.exclude { file -> file.name.endsWith('Tests.java') && !only.contains(file.name - '.java') }
+    sourceSets.main.resources.srcDir 'src/gametest/resources'
+    tasks.named('processResources') {
+        from('src/gametest/resources/data/appliedworkshops/structure/empty.nbt') { into 'data/aw_restart/structure' }
+        if (benchmark) from('src/gametest/resources/data/appliedworkshops/structure/empty.nbt') { into 'data/aw_bench/structure' }
+    }
+}
+tasks.named('processResources') {
+    inputs.property 'version', version
+    filesMatching('META-INF/neoforge.mods.toml') { expand version: version }
+}
+def trial = providers.gradleProperty('trial').getOrElse('clean')
+if (!(trial ==~ /[a-zA-Z0-9_-]{1,48}/)) throw new GradleException('Invalid trial name')
+def restartDir = layout.buildDirectory.dir('aw-restart/' + trial)
+def channelTest = providers.gradleProperty('testChannels').getOrElse('1')
+if (!(channelTest in ['0', '1', '2'])) throw new GradleException('testChannels must be 0, 1, or 2')
+def testDir = layout.buildDirectory.dir(minimal ? 'gametest-minimal' : 'gametest-' + channelTest)
+def smoke = providers.gradleProperty('clientSmoke').isPresent()
+if (smoke) sourceSets.main.java.srcDir 'src/clienttest/java'
+neoForge {
+    version = providers.gradleProperty('neoVersion').getOrElse('21.1.234') // The oldest supported one, unless testing another.
+    parchment {
+        minecraftVersion = '1.21.1'
+        mappingsVersion = '2024.11.17'
+    }
+    runs {
+        client {
+            client()
+            gameDirectory = layout.buildDirectory.dir(smoke ? 'client-smoke' : 'client')
+            if (smoke) {
+                // Plain -PclientSmoke is the smoke test; =pages and =pictures are for tools/guide.sh.
+                systemProperty 'appliedworkshops.clientSmoke', providers.gradleProperty('clientSmoke').get() ?: 'true'
+                systemProperty 'appliedworkshops.languages', providers.gradleProperty('languages').getOrElse('zh_cn,en_us')
+                programArguments.addAll('--width', '1280', '--height', '800')
+                jvmArguments.addAll('-Xmx4g', '-XX:ActiveProcessorCount=5')
+            }
+        }
+        if (benchmark) {
+            [16, 64, 256, 1024].each { size ->
+                ['room', 'external'].each { mode ->
+                    create('bench' + mode.capitalize() + size) {
+                        type = 'gameTestServer'
+                        gameDirectory = layout.buildDirectory.dir("bench/${trial}/${mode}-${size}")
+                        systemProperty 'neoforge.enabledGameTestNamespaces', 'aw_bench'
+                        systemProperty 'aw.bench.mode', mode
+                        systemProperty 'aw.bench.size', size.toString()
+                        jvmArguments.addAll('-Xmx3g', '-XX:ActiveProcessorCount=2', '-Djava.awt.headless=true')
+                    }
+                }
+            }
+        }
+        if (testing && !minimal) {
+            ['setup', 'verify'].each { phase ->
+                create('restart' + phase.capitalize()) {
+                    type = 'gameTestServer'
+                    gameDirectory = restartDir
+                    systemProperty 'neoforge.enabledGameTestNamespaces', 'aw_restart'
+                    systemProperty 'aw.restart.world', restartDir.get().dir('world').asFile.absolutePath
+                    systemProperty 'aw.restart.phase', phase
+                    if (providers.gradleProperty('crashTest').isPresent()) {
+                        if (!trial.startsWith('crash-')) throw new GradleException('Use tools/crash-test.sh for crash trials')
+                        systemProperty 'aw.restart.crash', trial
+                        systemProperty 'aw.restart.cut', providers.gradleProperty('cutTest').getOrElse('')
+                    }
+                    jvmArguments.addAll('-Xmx4g', '-XX:ActiveProcessorCount=5')
+                }
+            }
+        }
+        gameTestServer {
+            type = 'gameTestServer'
+            gameDirectory = testDir
+            systemProperty 'aw.testChannels', channelTest
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'appliedworkshops'
+            // Every test has a player of its own, and the game keeps the advancements of all of them.
+            jvmArguments.addAll('-Xmx6g', '-XX:ActiveProcessorCount=5')
+        }
+    }
+    mods { appliedworkshops { sourceSet sourceSets.main } }
+}
+repositories { mavenCentral() }
+configurations { runtimeClasspath.extendsFrom localRuntime }
+def baseJars = jars(localMods, 'appliedenergistics2-', 'guideme-')
+def addons = jars(localMods, 'Mekanism-', 'Applied-Mekanistics-', 'AppliedFlux-', 'Glodium-')
+def enderio = jars(extraMods, 'enderio-')
+def integrationMods = jars(extraMods, 'industrialforegoing-', 'titanium-', 'ironfurnaces-', 'ExtendedAE-', 'Jade-',
+        'industrial-foregoing-souls-', 'soulplied_energistics-', 'Modern-Industrialization-', 'ImmersiveEngineering-', 'ModularBees-',
+        'productivebees-', 'MysticalAgriculture-', 'ftb-teams-', 'tiab-', 'justdirethings-')
+def jei = jars(extraMods, 'jei-')
+def extras = providers.gradleProperty('extras').isPresent()
+dependencies {
+    // Ender IO's machine classes extend its bundled core library.
+    compileOnly baseJars, addons, integrationMods, jei, enderio,
+            zipTree(enderio.singleFile).matching { include 'META-INF/jarjar/*endercore*.jar' },
+            zipTree(jars(extraMods, 'productivebees-').singleFile).matching { include 'META-INF/jarjar/productivelib-*.jar' }
+    localRuntime baseJars
+    if (testing && !minimal) compileOnly jars(extraMods, 'Powah-', 'xycraft_core-', 'xycraft_machines-', 'FluxNetworks-', 'ftb-library-') // To look at what they count.
+    if (!minimal) {
+        localRuntime addons
+        if (extras) localRuntime jei // Nothing a test server would use.
+        if (testing || extras) {
+            localRuntime integrationMods, enderio, jars(extraMods, 'athena-', 'AdvancedAE-', 'geckolib-')
+            // Machines that "install another one" only knows by their saved fields, whole structures, and drawers.
+            localRuntime jars(extraMods, 'functionalstorage-', 'Cucumber-', 'productivemetalworks-',
+                    'HostileNeuralNetworks-', 'Placebo-', 'actuallyadditions-',
+                    'integrateddynamics-', 'cyclopscore-', 'commoncapabilities-', 'oritech-', 'architectury-',
+                    'occultism-', 'curios-', 'modonomicon-', 'SmartBrainLib-', 'xycraft_core-', 'xycraft_machines-', 'xycraft_world-', 'xycraft_override-', 'FluxNetworks-', 'mekmm-',
+                    'Powah-', 'cloth-config-', 'ftb-library-',
+                    'refinedstorage-neoforge-') // Only because Cyclops' bundled test classes mention it.
+        }
+    }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.named('jar') {
+    enabled = !testing && !smoke
+    from('LICENSE') { rename { 'LICENSE_appliedworkshops' } }
+}
+tasks.named('runGameTestServer') {
+    doFirst {
+        if (!testing) throw new GradleException('Pass -PgameTests when running GameTests')
+        def config = testDir.get().dir('config').asFile
+        config.mkdirs()
+        def ours = new File(config, 'appliedworkshops-server.toml')
+        if (!ours.exists()) ours.text = "channelMode = ${channelTest}\n"
+        // Without this its machines take no FE at all. The big packs turn it on, too.
+        new File(config, 'modern_industrialization-startup.toml').text = '[compat]\nbidirectionalEnergyCompat = true\n'
+    }
+}
+tasks.matching { smoke && it.name == 'runClient' }.configureEach {
+    doFirst {
+        // Or FTB Library's buttons stand in the corner of every picture.
+        def config = layout.buildDirectory.dir('client-smoke/config').get().asFile
+        config.mkdirs()
+        new File(config, 'ftblibrary-client.snbt').text = '{ sidebar: { enabled: false } }\n'
+    }
+}
+tasks.register('exportClasspath') {
+    dependsOn 'createMinecraftArtifacts'
+    def cp = sourceSets.main.compileClasspath
+    def output = layout.buildDirectory.file('dev-classpath.txt')
+    doLast { output.get().asFile.text = cp.asPath }
+}
