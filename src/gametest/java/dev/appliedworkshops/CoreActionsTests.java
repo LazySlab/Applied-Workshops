@@ -583,7 +583,7 @@ public final class CoreActionsTests {
     @GameTest(template = "empty")
     public static void terminalsShowTheMachine(GameTestHelper h) {
         var r = new AssetTests.Rig(h);
-        var row = new WorkshopPatternRow(r.core, r.shop, 0);
+        var row = new WorkshopPatternRow(r.core, r.shop, false, 0);
         h.assertTrue(AEItemKey.of(AppliedWorkshops.CORE.get()).equals(row.getTerminalGroup().icon()), "Without a machine: " + row.getTerminalGroup());
         r.level.setBlockAndUpdate(r.top, Blocks.FURNACE.defaultBlockState());
         var machine = r.upload();

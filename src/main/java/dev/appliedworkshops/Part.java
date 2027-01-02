@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Nullable;
 
@@ -23,6 +24,8 @@ final class Part {
     final BlockPos at;
     /** A batch that did not fit in at once, as with a pattern provider next to it. It belongs to this one until accepted or explicitly returned. */
     final List<GenericStack> pending = new ArrayList<>();
+    /** On which side that is to go in, by the world, for as much of it as its pattern says so. */
+    final Map<AEKey, Direction> sides = new HashMap<>();
     /** What leads into it, and for fuel what leads to its fire. */
     List<Opening> openings = List.of();
     private final Map<AEKey, List<Opening>> fires = new HashMap<>();
@@ -34,6 +37,7 @@ final class Part {
     @Nullable Object kind;
     /** The last ingredient that there was no room for. */
     @Nullable GenericStack refused;
+    @Nullable private Direction refusedAt;
     long refusedUntil;
     /** When something last went in or came out, how long nothing had done so the last time, and when that was over. */
     long worked = Long.MIN_VALUE / 2;
@@ -156,8 +160,27 @@ final class Part {
     /** Whether an order was told not long ago that there is no room. */
     boolean asked(long now) { return !pending.isEmpty() || now < refusedUntil; }
 
-    void refuse(GenericStack stack, long now) {
+    /** All of a batch. Nothing else is in line by then. */
+    void queue(List<GenericStack> batch, Map<AEKey, Direction> named) {
+        sides.clear();
+        named.forEach((key, side) -> { if (side != null) sides.put(key, side); });
+        pending.addAll(batch);
+    }
+    /** What another one had in line. */
+    void inherit(Part from) {
+        sides.putAll(from.sides);
+        pending.addAll(from.pending);
+    }
+    void clear() {
+        pending.clear();
+        sides.clear();
+    }
+
+    /** The side that its pattern has named for what was refused last. */
+    @Nullable Direction refusedAt() { return refusedAt; }
+    void refuse(GenericStack stack, @Nullable Direction side, long now) {
         refused = stack;
+        refusedAt = side;
         refusedUntil = now + 12;
     }
 }

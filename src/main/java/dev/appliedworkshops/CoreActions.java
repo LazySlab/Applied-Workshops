@@ -7,6 +7,7 @@ import appeng.api.crafting.PatternDetailsHelper;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyType;
+import appeng.blockentity.crafting.IMolecularAssemblerSupportedPattern;
 import appeng.core.definitions.AEBlocks;
 import appeng.core.definitions.AEItems;
 import appeng.core.definitions.AEParts;
@@ -40,6 +41,7 @@ public final class CoreActions {
     private static final Component INVALID = message("invalid");
     private static final Component ROWS_FULL = message("provider_limit");
     private static final Component FULL = message("inventory_full");
+    private static final Component LOST = message("pattern_lost");
     private static final ResourceLocation CHEMICAL = ResourceLocation.fromNamespaceAndPath("appmek", "chemical");
     /** What makes room for more machines, in the order of the first three upgrades of a room. */
     static final List<ItemLike> COMPONENTS = List.of(AEItems.SPATIAL_2_CELL_COMPONENT, AEItems.SPATIAL_16_CELL_COMPONENT, AEItems.SPATIAL_128_CELL_COMPONENT);
@@ -97,8 +99,11 @@ public final class CoreActions {
                     case "delete" -> {
                         if (!w.isRemovable()) return message("workshop_in_use");
                         if (MachineMover.hasRecovery(player.serverLevel(), room, w)) return message("on_hold");
+                        if (stuck(w.patterns, w.advanced > 0)) return LOST;
                         var parts = new ArrayList<>(w.patterns.stream().filter(stack -> !stack.isEmpty()).toList());
-                        for (int left = w.providers; left > 0; left -= 64) parts.add(AEBlocks.PATTERN_PROVIDER.stack(Math.min(left, 64)));
+                        for (boolean advanced : new boolean[] {false, true}) {
+                            for (int left = w.rows(advanced); left > 0; left -= 64) parts.add(provider(advanced).copyWithCount(Math.min(left, 64)));
+                        }
                         parts.addAll(w.fittings());
                         if (give(player, parts) != null) return FULL;
                         room.workshops.remove(w);
@@ -199,7 +204,7 @@ public final class CoreActions {
                             }
                         }
                     }
-                    case "provider" -> error = provider(player, core, w, arg);
+                    case "provider" -> error = provider(player, core, w, slot == 1, arg);
                     case "pattern" -> error = pattern(player, core, w, slot, arg);
                     case "blocking" -> w.blocking = !w.blocking;
                     case "schedule" -> {
@@ -279,11 +284,23 @@ public final class CoreActions {
         }
     }
 
-    /** Also the flat ones, and those of other mods. Only AE2's own block makes a row, but who tries another should be told. */
+    /** Also the flat ones, and those of other mods. Only two blocks make a row, but who tries another should be told. */
     private static boolean provides(ItemStack stack) {
         String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
         return id.endsWith("pattern_provider") || id.endsWith("pattern_provider_part");
     }
+
+    /** The block that makes a row of that kind. Nothing if its mod is not there. */
+    private static ItemStack provider(boolean advanced) { return advanced ? Advanced.provider() : AEBlocks.PATTERN_PROVIDER.stack(); }
+    private static boolean makes(ItemStack stack, boolean advanced) { return !stack.isEmpty() && ItemStack.isSameItemSameComponents(stack, provider(advanced)); }
+    /** What to say about one that makes no row. */
+    private static Component unfit(ItemStack stack) {
+        if (Advanced.provider().isEmpty() || !Advanced.owns(stack)) return message("provider_needed");
+        boolean small = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().startsWith("small_");
+        return message(small ? "provider_plain" : "provider_large");
+    }
+    /** Whether a pattern in there cannot be handed out, or the provider cannot, as their mod is gone. */
+    private static boolean stuck(List<ItemStack> patterns, boolean advanced) { return advanced && Advanced.provider().isEmpty() || patterns.stream().anyMatch(stack -> Workshop.lost(stack) != null); }
 
     /** Installs a provider or pattern from exactly the clicked stack and returns its row; a refusal changes nothing. */
     static int install(CoreBlockEntity core, Workshop w, ItemStack stack, Consumer<Component> refusal) {
@@ -291,57 +308,65 @@ public final class CoreActions {
         if (w.patterns.size() != w.providers * 9) refusal.accept(INVALID);
         else if (provides(stack)) {
             if (rowsFull(room, w)) refusal.accept(ROWS_FULL);
-            else if (!ItemStack.isSameItemSameComponents(stack, AEBlocks.PATTERN_PROVIDER.stack())) {
-                refusal.accept(message("provider_needed"));
-            } else {
+            else if (!makes(stack, false) && !makes(stack, true)) refusal.accept(unfit(stack));
+            else {
+                int row = w.add(makes(stack, true));
                 stack.shrink(1);
-                w.resize(w.providers + 1);
                 core.changed();
-                return w.providers - 1;
+                return row;
             }
         } else if (WorkshopNetwork.decode(core, stack) == null) refusal.accept(unsuited(core, stack));
         else {
-            for (int i = 0; i < w.patterns.size(); i++) {
+            boolean plain = WorkshopNetwork.fits(core, stack, false);
+            for (int i = plain ? 0 : 9 * w.rows(false); i < w.patterns.size(); i++) {
                 if (!w.patterns.get(i).isEmpty()) continue;
                 w.patterns.set(i, stack.split(1));
                 core.changed();
                 return i / 9;
             }
-            refusal.accept(message("no_slot"));
+            refusal.accept(plain ? message("no_slot") : w.advanced == 0 ? needed() : message("pattern_full"));
         }
         return -1;
     }
 
-    private static @Nullable Component provider(ServerPlayer player, CoreBlockEntity core, Workshop w, int arg) {
+    private static @Nullable Component provider(ServerPlayer player, CoreBlockEntity core, Workshop w, boolean advanced, int arg) {
         if (w.patterns.size() != w.providers * 9) return INVALID;
-        ItemStack provider = AEBlocks.PATTERN_PROVIDER.stack();
+        if (arg == 1 && makes(player.containerMenu.getCarried(), true)) advanced = true; // There is no other button for the first one.
+        ItemStack provider = provider(advanced);
         if (arg == 1) {
+            if (provider.isEmpty()) return LOST;
             if (rowsFull(core.room(), w)) return ROWS_FULL;
             Component error = pay(player, core, provider);
             // The flat provider has the very same name, so "missing" would not explain anything to somebody who has one of those.
-            if (error != null) return error == Order.ASKED || error == Order.UNDERWAY || !player.getInventory().hasAnyMatching(CoreActions::provides) ? error : message("provider_needed");
+            if (error != null) {
+                boolean own = advanced;
+                return error == Order.ASKED || error == Order.UNDERWAY ? error
+                        : player.getInventory().items.stream().filter(stack -> provides(stack) && own == Advanced.owns(stack)).findFirst().map(CoreActions::unfit).orElse(error);
+            }
+            w.add(advanced);
         } else if (arg == -1) {
-            if (w.providers == 0) return null; // The second half of a double-click.
+            if (w.rows(advanced) == 0) return null; // The second half of a double-click.
             if (w.providers == 1 && hasCargo(w)) return message("inputs_pending");
-            var row = w.patterns.subList(w.patterns.size() - 9, w.patterns.size());
+            var row = w.last(advanced);
+            if (stuck(row, advanced)) return LOST;
             var parts = new ArrayList<>(row);
             parts.add(provider);
             if (give(player, parts) != null) return FULL;
             row.replaceAll(returned -> ItemStack.EMPTY);
+            w.drop(advanced);
         } else return INVALID;
-        w.resize(w.providers + arg);
         return null;
     }
 
-    /** A crafting pattern is a good one, but only an assembler can use it. */
+    /** A crafting pattern is a good one, but only an assembler can use it. Other mods have patterns of their own, which are neither. */
     private static Component unsuited(CoreBlockEntity core, ItemStack stack) {
-        return message(WorkshopNetwork.decode(core, stack) != null || PatternDetailsHelper.decodePattern(stack, core.getLevel()) == null
-                ? "pattern_needed" : "crafting_pattern");
+        return message(PatternDetailsHelper.decodePattern(stack, core.getLevel()) instanceof IMolecularAssemblerSupportedPattern ? "crafting_pattern" : "pattern_needed");
     }
 
     private static @Nullable Component pattern(ServerPlayer player, CoreBlockEntity core, Workshop w, int slot, int arg) {
         if (slot < 0 || slot >= w.patterns.size()) return INVALID;
         ItemStack old = w.patterns.get(slot);
+        if (Workshop.lost(old) != null) return LOST;
         if (arg == 1) {
             if (old.isEmpty()) return null;
             if (give(player, List.of(old)) != null) return FULL;
@@ -351,11 +376,18 @@ public final class CoreActions {
             if (!held.isEmpty() && (held.getCount() != 1 || WorkshopNetwork.decode(core, held) == null)) {
                 return unsuited(core, held);
             }
+            if (misplaced(core, w, slot, held) instanceof Component wrong) return wrong;
             w.patterns.set(slot, held);
             player.containerMenu.setCarried(old);
         } else return INVALID;
         return null;
     }
+
+    /** Whether a good pattern goes in another row, and in which one. */
+    static @Nullable Component misplaced(CoreBlockEntity core, Workshop w, int slot, ItemStack pattern) {
+        return pattern.isEmpty() || WorkshopNetwork.fits(core, pattern, w.advanced(slot)) ? null : w.advanced == 0 ? needed() : message("pattern_row");
+    }
+    private static Component needed() { return message("pattern_provider", Advanced.provider().getHoverName()); }
 
     private static @Nullable Component bus(ServerPlayer player, CoreBlockEntity core, Workshop w, int arg) {
         if (arg == 1 && w.bus.isEmpty()) {

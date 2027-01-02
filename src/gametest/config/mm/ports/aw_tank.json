@@ -1,0 +1,1 @@
+{ "id": "aw_tank", "controllerIds": "mm:aw_kiln", "name": "Kiln Tank", "type": "mm:fluid", "config": { "rows": 1, "columns": 1, "slotCapacity": 8000 } }

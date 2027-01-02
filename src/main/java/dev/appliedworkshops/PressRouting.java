@@ -3,6 +3,7 @@ package dev.appliedworkshops;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.IntStream;
 
 import appeng.api.config.Actionable;
@@ -11,6 +12,7 @@ import appeng.api.config.YesNo;
 import appeng.api.inventories.InternalInventory;
 import appeng.api.networking.security.IActionSource;
 import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
 import appeng.api.storage.MEStorage;
 import appeng.api.util.IConfigurableObject;
@@ -38,6 +40,8 @@ final class PressRouting {
     private static final ResourceLocation EXTENDED = ResourceLocation.parse("extendedae:ex_inscriber");
     private final InternalInventory slots;
     private final IItemHandler[] inputs = new IItemHandler[3], returns = new IItemHandler[2];
+    /** With separate sides, what leads to each of the three slots, whatever the workshop is set to. It is there for patterns that name a side. */
+    private final IItemHandler[] named = new IItemHandler[3];
     private final int lanes;
     private final boolean split;
     private final Direction top;
@@ -110,18 +114,23 @@ final class PressRouting {
                 if (whole != null && whole.getSlots() == lanes * 4) Arrays.fill(inputs, whole);
                 continue;
             }
-            int part = side == top ? 0 : side == top.getOpposite() ? 1 : 2;
-            if ((w.faces[face] & 3) == 0 || part == 2 && (inputs[2] != null || (w.faces[face] & 1) == 0)) continue;
+            int part = part(side);
+            boolean aimed = w.aimsAt(side) || m.whole.sides.containsValue(side); // The pattern may be gone, and some of it still in line.
+            if (!aimed && ((w.faces[face] & 3) == 0 || part == 2 && (inputs[2] != null || (w.faces[face] & 1) == 0))) continue;
             var handler = level.getCapability(Capabilities.ItemHandler.BLOCK, m.pos, side);
             if (handler == null || handler.getSlots() != lanes * (part == 2 ? 2 : 1)) continue;
-            if ((w.faces[face] & 1) != 0) inputs[part] = handler;
-            if ((w.faces[face] & 2) != 0 && part != 2) returns[part] = handler;
+            if (aimed) named[part] = handler;
+            if ((w.faces[face] & 1) != 0 && (part != 2 || inputs[2] == null)) inputs[part] = handler;
+            // Whoever brings a press in there by his pattern wants it back the same way.
+            if (part != 2 && (aimed || (w.faces[face] & 2) != 0)) returns[part] = handler;
         }
     }
 
+    private int part(Direction side) { return side == top ? 0 : side == top.getOpposite() ? 1 : 2; }
+
     // A pending destination is a physical slot number, not a second stack or a predicted product.
     // Do not let two simulated insertions claim the same slot, or scatter a batch across threads.
-    int[] plan(Machine m, List<GenericStack> batch) {
+    int[] plan(Machine m, List<GenericStack> batch, Map<AEKey, Direction> sides) {
         if (batch.size() > 3 || m.pressLoans != null && m.pressLoans.length != lanes * 2) return null;
         int[] fallback = null;
         boolean waitingForTool = false;
@@ -136,7 +145,7 @@ final class PressRouting {
                             slots.getStackInSlot(start + 1), true) != null) waitingForTool = true;
             if (!idle(lane)) continue;
             var destinations = new int[batch.size()];
-            if (!assign(batch, destinations, 0, start, 0)) continue;
+            if (!assign(batch, sides, destinations, 0, start, 0)) continue;
             // An empty middle slot accepts gold even without a press. Prefer a complete recipe on
             // another lane, but do not turn recipe knowledge into a gate for custom processing.
             if (lanes == 1 || ready(batch, destinations, start)) return destinations;
@@ -153,27 +162,32 @@ final class PressRouting {
         return InscriberRecipes.findRecipe(level, parts[2], parts[0], parts[1], true) != null;
     }
 
-    private boolean assign(List<GenericStack> batch, int[] destinations, int index, int start, int used) {
+    private boolean assign(List<GenericStack> batch, Map<AEKey, Direction> sides, int[] destinations, int index, int start, int used) {
         if (index == batch.size()) return (used & 4) != 0; // Every stroke needs a middle input.
         var stack = batch.get(index);
         // The outer slots are interchangeable. Prefer the one we can also extract from.
         boolean bottomFirst = returns[0] == null && returns[1] != null;
+        var side = split ? sides.get(stack.what()) : null; // Without separate sides each of them leads to all slots.
+        int only = side == null ? -1 : part(side);
+        if (only >= 0 && slots.getStackInSlot(start + only).isEmpty() && insert(start + only, stack, side, true) == 0) only = -1; // Nothing for that slot.
         for (int i = 0; i < 3; i++) {
             int part = bottomFirst && i < 2 ? 1 - i : i;
             int slot = start + part;
-            if ((used & (1 << part)) != 0 || !slots.getStackInSlot(slot).isEmpty()
-                    || insert(slot, stack, true) == 0) continue;
+            if (only >= 0 && part != only || (used & (1 << part)) != 0 || !slots.getStackInSlot(slot).isEmpty()
+                    || insert(slot, stack, side, true) == 0) continue;
             destinations[index] = slot;
-            if (assign(batch, destinations, index + 1, start, used | (1 << part))) return true;
+            if (assign(batch, sides, destinations, index + 1, start, used | (1 << part))) return true;
         }
         return false;
     }
 
-    private int insert(int slot, GenericStack stack, boolean simulate) {
+    private int insert(int slot, GenericStack stack, @Nullable Direction side, boolean simulate) {
         int part = slot % 4, lane = slot / 4;
-        if (slot < 0 || lane >= lanes || part == 3 || inputs[part] == null || !(stack.what() instanceof AEItemKey key)) return 0;
+        if (slot < 0 || lane >= lanes || part == 3 || !(stack.what() instanceof AEItemKey key)) return 0;
+        var into = split && side != null && part(side) == part ? named[part] : inputs[part];
+        if (into == null) return 0;
         int count = (int) Math.min(stack.amount(), key.getReadOnlyStack().getMaxStackSize());
-        return count - inputs[part].insertItem(!split ? slot : part == 2 ? lane * 2 : lane, key.toStack(count), simulate).getCount();
+        return count - into.insertItem(!split ? slot : part == 2 ? lane * 2 : lane, key.toStack(count), simulate).getCount();
     }
 
     void deliver(CoreBlockEntity core, Workshop w, Machine m) {
@@ -183,7 +197,7 @@ final class PressRouting {
         for (var it = m.pending.listIterator(); it.hasNext();) {
             int slot = m.pressTargets[index++];
             var stack = it.next();
-            int sent = insert(slot, stack, false);
+            int sent = insert(slot, stack, m.whole.sides.get(stack.what()), false);
             if (split && slot % 4 < 2) {
                 // The batch was given an empty slot, so all that is in there came with it. After a crash we may not remember that.
                 if (m.pressLoans == null) m.pressLoans = new int[lanes * 2];
@@ -203,11 +217,12 @@ final class PressRouting {
         if (remaining > 0 && Arrays.stream(m.pressTargets, 0, remaining).allMatch(slot -> slot % 4 < 2 && idle(slot / 4))) {
             // Nothing is left that these could press: the one that is in there has done it all.
             w.remainders.addAll(m.pending);
-            m.pending.clear();
+            m.whole.clear();
             remaining = 0;
             core.dirty();
         }
         m.pressTargets = remaining == 0 ? null : Arrays.copyOf(m.pressTargets, remaining);
+        if (remaining == 0) m.whole.sides.clear();
     }
 
     /** Nothing in the middle, neither to press nor pressed. */

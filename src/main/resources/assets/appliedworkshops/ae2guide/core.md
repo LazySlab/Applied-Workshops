@@ -73,6 +73,8 @@ Shift-click a <ItemLink id="ae2:processing_pattern" /> in your inventory to put 
 
 The core doesn't take crafting patterns. Those still belong in a pattern provider next to a <ItemLink id="ae2:molecular_assembler" />.
 
+With Advanced AE installed, the core also takes **Advanced Processing Patterns**. They say which side of the machine each ingredient goes in on, see [Sides From a Pattern](sides.md#advanced). Add an **Advanced Pattern Provider** first. Each one gives you a purple row of pattern slots, and these patterns only fit in there. The extended provider with 36 slots can't be used.
+
 **Blocking** works like the blocking mode of a pattern provider: machines that still hold ingredients of a pattern don't get any more. It's off by default.
 
 <a name="parts"></a>

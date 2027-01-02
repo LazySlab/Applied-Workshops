@@ -1,15 +1,20 @@
 package dev.appliedworkshops;
 
+import appeng.api.crafting.PatternDetailsHelper;
 import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.GenericStack;
+import appeng.core.definitions.AEBlocks;
 import appeng.core.definitions.AEItems;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import dev.appliedworkshops.ResourceTests.Rig;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.commands.arguments.item.ItemParser;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -182,5 +187,21 @@ public final class AddonOrderTests {
                             && inside.size() == 1 && inside.keySet().iterator().next() instanceof AEItemKey left
                             && left.getItem() == model.getItem(), "Rolled " + rolled[0] + ", got " + results.stream().map(rig::count).toList() + ", machine holds " + inside);
                 }).thenSucceed();
+    }
+
+    /** Advanced AE has a processing pattern of its own. It is not one for the molecular assembler, whatever else may be wrong with it. */
+    @GameTest(template = "empty")
+    public static void directedPattern(GameTestHelper h) throws ReflectiveOperationException {
+        var r = new AssetTests.Rig(h);
+        var one = List.of(stack(h, "1 minecraft:stone"));
+        var pattern = (ItemStack) Class.forName("net.pedroksl.advanced_ae.common.patterns.AdvPatternDetailsEncoder")
+                .getMethod("encodeProcessingPattern", List.class, List.class, HashMap.class).invoke(null, one, one, new HashMap<>(Map.of(one.getFirst().what(), Direction.UP)));
+        r.owner.getInventory().setItem(9, AEBlocks.PATTERN_PROVIDER.stack());
+        r.act("provider", 0, 1);
+        r.owner.containerMenu.setCarried(pattern.copy());
+        h.assertTrue(PatternDetailsHelper.decodePattern(pattern, h.getLevel()) != null && AppliedWorkshops.message("pattern_provider", Advanced.provider().getHoverName())
+                .equals(CoreActions.execute(r.owner, r.core, "pattern", r.shop.id, 0, 0, "")), "Wrong reason for " + pattern);
+        h.assertTrue(ItemStack.matches(pattern, r.owner.containerMenu.getCarried()), "Took " + pattern);
+        h.succeed();
     }
 }

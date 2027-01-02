@@ -148,7 +148,7 @@ final class MachineRecovery extends SavedData {
     /** A single block with its ports. Leaves nothing behind if it fails. */
     private static boolean place(ServerLevel storage, CoreBlockEntity core, Workshop group, Machine machine, Blueprint set) {
         BlockPos pos = machine.pos;
-        var entity = BlockEntity.loadStatic(pos, set.states[0], set.tiles.getOrDefault(BlockPos.ZERO, new CompoundTag()).copy(), storage.registryAccess());
+        var entity = BlockEntity.loadStatic(pos, set.states[0], set.tile(pos), storage.registryAccess());
         if (entity == null || !MachinePorts.install(storage, pos, core, group, machine)) return false;
         BlockEntity shell = storage.isEmptyBlock(pos) ? MachineMover.shell(storage, pos, set.states[0], entity) : null;
         if (shell != null) {

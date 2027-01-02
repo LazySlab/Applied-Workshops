@@ -1,0 +1,6 @@
+{
+  "structureId": "appliedworkshops:still",
+  "ticks": 20,
+  "inputs": [{ "type": "mm:input/consume", "ingredient": { "type": "mm:mekanism/chemical", "chemical": "mekanism:hydrogen", "amount": 200 } }],
+  "outputs": [{ "type": "mm:output/simple", "ingredient": { "type": "mm:mekanism/chemical", "chemical": "mekanism:oxygen", "amount": 100 } }]
+}

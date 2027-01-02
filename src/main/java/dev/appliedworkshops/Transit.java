@@ -39,13 +39,13 @@ final class Transit {
 
     static void write(Machine m, CompoundTag tag, Provider lookup) {
         if (m.soulTime > 0) tag.putInt("SoulTime", m.soulTime);
-        if (!m.pending.isEmpty()) tag.put("Pending", RoomStore.writeResources(m.pending, lookup));
+        write(m.whole, tag, lookup);
         var lines = new ListTag();
         for (Part line : m.lines.values()) {
             if (line.pending.isEmpty()) continue;
             var entry = new CompoundTag();
             entry.putLong("At", line.at.subtract(m.pos).asLong());
-            entry.put("Pending", RoomStore.writeResources(line.pending, lookup));
+            write(line, entry, lookup);
             lines.add(entry);
         }
         if (!lines.isEmpty()) tag.put("Lines", lines);
@@ -67,6 +67,19 @@ final class Transit {
         }
     }
 
+    /** What is in line there, and next to it for each of these the side it is to go in by, or -1. */
+    private static void write(Part line, CompoundTag tag, Provider lookup) {
+        if (line.pending.isEmpty()) return;
+        tag.put("Pending", RoomStore.writeResources(line.pending, lookup));
+        if (line.pending.stream().anyMatch(stack -> line.sides.containsKey(stack.what()))) tag.putIntArray("Sides", line.pending.stream()
+                .mapToInt(stack -> line.sides.get(stack.what()) instanceof Direction side ? side.get3DDataValue() : -1).toArray());
+    }
+    private static void read(Part line, CompoundTag tag, Provider lookup) {
+        RoomStore.readResources(tag.getList("Pending", Tag.TAG_COMPOUND), line.pending, lookup);
+        int[] sides = tag.getIntArray("Sides");
+        for (int i = 0; i < Math.min(sides.length, line.pending.size()); i++) if (sides[i] >= 0) line.sides.put(line.pending.get(i).what(), Direction.from3DDataValue(sides[i]));
+    }
+
     /** The wand in a clicker, with what is left in it. */
     static void write(Boost boost, CompoundTag tag, Provider lookup) {
         if (boost.wand.isEmpty()) return;
@@ -75,7 +88,7 @@ final class Transit {
     }
 
     static void readPending(Machine m, CompoundTag tag, Provider lookup) {
-        RoomStore.readResources(tag.getList("Pending", Tag.TAG_COMPOUND), m.pending, lookup);
+        read(m.whole, tag, lookup);
         if (!tag.contains("PressTargets")) return;
         m.pressTargets = tag.getIntArray("PressTargets");
         if (m.pressTargets.length != m.pending.size() || m.pending.isEmpty() || m.pending.size() > 3
@@ -89,7 +102,7 @@ final class Transit {
         readPending(m, tag, lookup);
         for (var raw : tag.getList("Lines", Tag.TAG_COMPOUND)) {
             var line = (CompoundTag) raw;
-            RoomStore.readResources(line.getList("Pending", Tag.TAG_COMPOUND), m.line(BlockPos.of(line.getLong("At"))).pending, lookup);
+            read(m.line(BlockPos.of(line.getLong("At"))), line, lookup);
         }
         if (tag.contains("PressLoans")) {
             int[] loans = tag.getIntArray("PressLoans");

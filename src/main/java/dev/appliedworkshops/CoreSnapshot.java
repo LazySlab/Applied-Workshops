@@ -532,6 +532,7 @@ final class CoreSnapshot {
                 && mark(w, core.getLevel()) instanceof AEKey mark) entry.put("mark", resource(mark, 0, regs));
         entry.putInt("machines", w.machines.size());
         entry.putInt("rows", w.providers);
+        if (w.advanced > 0) entry.putInt("advanced", w.advanced);
         entry.putInt("online", w.onlineRows);
         entry.putBoolean("blocking", w.blocking);
         entry.putBoolean("blank", w.isBlank());

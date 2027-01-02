@@ -112,7 +112,7 @@ final class SoulBoost {
 
     @SuppressWarnings("unchecked")
     static @Nullable BlockEntityTicker<BlockEntity> ticker(ServerLevel level, BlockState state, BlockEntity tile) {
-        return state.getTicker(level, (BlockEntityType<BlockEntity>) tile.getType());
+        return Structures.paced(tile) ? null : state.getTicker(level, (BlockEntityType<BlockEntity>) tile.getType());
     }
 
     /** What surges speed up that are for the machine itself, or for the block that an installation was picked by. */

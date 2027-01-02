@@ -32,6 +32,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BeehiveBlockEntity;
 import net.minecraft.world.level.block.entity.DispenserBlockEntity;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -154,6 +155,7 @@ public final class GenericMachineTests {
         var r = new AssetTests.Rig(h);
         for (String[] c : new String[][] {{"ae2:quantum_ring", "multiblock"}, {"ae2:1k_crafting_storage", "multiblock"},
                 {"mekanism:dynamic_tank", "multiblock"}, {"mekanism:digital_miner", "stays_outside"},
+                {"oritech:placer_block", "stays_outside"}, {"oritech:fertilizer_block", "stays_outside"}, {"oritech:pump_block", "stays_outside"},
                 {"mekanism:isotopic_centrifuge", "multiblock"},
                 {"appliedworkshops:core", "stays_outside"}}) {
             var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getOptional(
@@ -163,6 +165,12 @@ public final class GenericMachineTests {
             var refusal = MachineMover.upload(r.core, r.shop, r.owner);
             h.assertTrue(reason.equals(refusal), "Wrong reason for " + c[0] + ": " + refusal);
             h.assertTrue(r.level.getBlockState(r.top).is(block) && r.room.used() == 0, "Refused block changed: " + c[0]);
+            r.level.removeBlock(r.top, false);
+        }
+        for (String id : List.of("oritech:destroyer_block", "oritech:laser_arm_block")) { // They have addons around them, so alone they are refused for that.
+            r.level.setBlockAndUpdate(r.top, AutoRig.block(id).defaultBlockState());
+            var why = AreaRules.check(r.level, new Selection(r.level.dimension(), new BoundingBox(r.top), r.top), r.owner).reason();
+            h.assertTrue(AppliedWorkshops.message("stays_outside", AutoRig.block(id).getName()).equals(why), "Wrong reason for " + id + " in a set: " + why);
             r.level.removeBlock(r.top, false);
         }
         r.level.setBlockAndUpdate(r.top, Blocks.CHEST.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true));

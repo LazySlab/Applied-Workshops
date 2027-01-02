@@ -1,0 +1,7 @@
+{
+  "id": "aw_oven", "type": "mm:single", "name": "Test Oven",
+  "slots": [
+    { "id": "in", "type": "mm:item", "input": true, "config": { "rows": 1, "columns": 1, "slotCapacity": 64 } },
+    { "id": "out", "type": "mm:item", "input": false, "config": { "rows": 1, "columns": 1, "slotCapacity": 64 } }
+  ]
+}

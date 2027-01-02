@@ -32,11 +32,11 @@ import org.jetbrains.annotations.Nullable;
 @GameTestHolder("appliedworkshops")
 @PrefixGameTestTemplate(false)
 public final class RowdyTests {
-    @GameTest(template = "empty", timeoutTicks = 4000, batch = "rowdy 1")
+    @GameTest(template = "empty", timeoutTicks = 6000, batch = "rowdy 1")
     public static void haulingInstallations1(GameTestHelper h) { hauling(h, 1); }
-    @GameTest(template = "empty", timeoutTicks = 4000, batch = "rowdy 2")
+    @GameTest(template = "empty", timeoutTicks = 6000, batch = "rowdy 2")
     public static void haulingInstallations2(GameTestHelper h) { hauling(h, 2); }
-    private static void hauling(GameTestHelper h, long seed) { new Haulers(h, seed).run(1200, "goes in", "comes out", "time", "puts one down", "takes the core", "puts the core back"); }
+    private static void hauling(GameTestHelper h, long seed) { new Haulers(h, seed).run(3000, "goes in", "comes out", "time", "puts one down", "takes the core", "puts the core back"); }
     @GameTest(template = "empty", timeoutTicks = 4000, batch = "rowdy 3")
     public static void anyRequest1(GameTestHelper h) { new Forgers(h, 1).run(600, "takes the core", "puts the core back"); }
     @GameTest(template = "empty", timeoutTicks = 4000, batch = "rowdy 4")

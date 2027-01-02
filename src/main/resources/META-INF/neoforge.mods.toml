@@ -38,6 +38,12 @@ type="optional"
 versionRange="[1.21-2.1.5-neoforge,)"
 side="BOTH"
 
+# Any version: the game starts with one that lacks what we call, and just has no rows for it. See Advanced.java.
+[[dependencies.appliedworkshops]]
+modId="advanced_ae"
+type="optional"
+side="BOTH"
+
 [[dependencies.appliedworkshops]]
 modId="mekanism"
 type="optional"

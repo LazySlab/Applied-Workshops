@@ -84,6 +84,9 @@ public final class CrashTests {
     /** Cane that moves have harvested and that machines have made, how much has ever grown, and how much is standing in the rooms. */
     private record Canes(long cut, long made, long grown, long standing) {}
 
+    /** Which of its trips brought a set in, and the marks that it began with in that workshop. */
+    private record Entry(int trip, int[] said) {}
+
     /** All files as they are at one moment, and what has to be in them. */
     private record Moment(String after, long edition, Runnable index, Runnable core, Map<ChunkPos, Runnable> outside, Map<ChunkPos, Runnable> rooms,
                           int[] where, int[] trips, int[][] said, List<LinkedHashMap<Integer, int[]>> latest, String[] surges, Map<UUID, Map<String, String>> flows, Map<GlobalPos, List<Integer>> away, Canes canes) {}
@@ -100,6 +103,7 @@ public final class CrashTests {
         final Blueprint[] looks = new Blueprint[2];
         /** Which of them a machine in the index is. It gets another number each time it goes in. */
         final Map<UUID, Integer> names = new HashMap<>();
+        final Map<UUID, Entry> entries = new HashMap<>();
         /** By number of the place, how often each has gone in or out, and what the player has said about it. */
         int[] where = {0, 1};
         final int[] trips = {0, 0};
@@ -153,6 +157,8 @@ public final class CrashTests {
         }
 
         private void live() {
+            // How many chunks there are to go back in time depends on whether a set gets the same plot again, and with that all that is up to the seed from then on.
+            MoveJournalTests.onlyPlots(rig, SIZE, (int) seed - 1);
             for (int round = 0; round < ROUNDS; round++) {
                 String name = "Seed " + seed + ", round " + round;
                 if (open) still++;
@@ -214,6 +220,7 @@ public final class CrashTests {
             names.put(m.id, i);
             arrived(i, INSIDE);
             begins(i, m);
+            entries.put(m.id, new Entry(trips[i], said[i]));
             return i + " goes in";
         }
 
@@ -499,11 +506,15 @@ public final class CrashTests {
             where = then.where.clone();
             said = then.said.clone();
             latest = then.latest.stream().map(LinkedHashMap::new).toList();
-            var kept = new boolean[] {kept(0) != null, kept(1) != null};
-            if (kept[0] || kept[1]) crash.move(() -> MachineRecovery.retry(rig.storage, rig.core, rig.room)); // All of them at once.
+            var kept = new UUID[] {kept(0), kept(1)};
+            if (kept[0] != null || kept[1] != null) crash.move(() -> MachineRecovery.retry(rig.storage, rig.core, rig.room)); // All of them at once.
             for (int i = 0; i < 2; i++) {
-                if (!kept[i]) continue;
+                if (kept[i] == null) continue;
                 held++;
+                // The index had it outside. If it went in after that, it cannot go back, so it stays in the workshop that it went to, as it began there. Or else it
+                // is one that left and never arrived, with the marks that it had then.
+                var entry = entries.get(kept[i]);
+                if (entry.trip > then.trips[i]) said[i] = entry.said;
                 Machine m = machine(i);
                 h.assertTrue(m != null && kept(i) == null && stands(i, rig.storage, m.pos), name + ": set " + i + " is still kept");
                 h.assertTrue(Arrays.equals(m.marks.save(), said[i]), name + ": set " + i + " was kept with marks " + Arrays.toString(m.marks.save()) + ", not " + Arrays.toString(said[i]));

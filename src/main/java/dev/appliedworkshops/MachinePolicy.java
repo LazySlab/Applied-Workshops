@@ -98,7 +98,7 @@ final class MachinePolicy {
         if (surrounds(player, state)) return message("around_core");
         if (Structures.halved(state) || state.getOptionalValue(BlockStateProperties.CHEST_TYPE).orElse(ChestType.SINGLE) != ChestType.SINGLE
                 || Structures.bound(level, pos) != null || Structures.beyond(level, new BoundingBox(pos), pos) != null
-                || !reviewed(icon) && (structural(entity) || STRUCTURE.get(state.getBlock().getClass()))) {
+                || !reviewed(icon) && (structural(entity) || STRUCTURE.get(state.getBlock().getClass())) || Structures.masterful(entity)) {
             return message("multiblock");
         }
         boolean fixed = fixed(state, MEKANISM && Mek.single(state, entity));

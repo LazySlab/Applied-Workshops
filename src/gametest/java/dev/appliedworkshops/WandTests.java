@@ -822,7 +822,7 @@ public final class WandTests {
         h.assertTrue(set.lift(r.storage, m.pos) == null, "Lift refused");
         r.shop.machines.clear();
         MachinePorts.remove(r.storage, m.box());
-        MachineSites.release(r.storage, r.room, m);
+        MachineSites.release(r.storage, r.room, new ChunkPos(m.pos)); // As a set, its ground would be given to the next one.
         var broken = without(RoomStore.writeMachine(m, lookup), List.of("clickert2", "time_wand"));
         MachineRecovery.hold(r.storage, r.room.id, r.shop.id, RoomStore.readMachine(broken, lookup), set.save());
         h.assertTrue(MachineRecovery.retry(r.storage, r.core, r.room) && r.shop.machines.size() == 1, "It found no bay");

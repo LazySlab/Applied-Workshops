@@ -29,6 +29,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import mekanism.api.Action;
 import mekanism.api.AutomationType;
 import mekanism.common.content.tank.TankMultiblockData;
@@ -517,12 +518,16 @@ public class MoveJournalTests {
     }
 
     /** Makes sure that this is the plot that the next set gets. */
-    static BlockPos onlyPlot(Rig rig, Vec3i size) {
+    static BlockPos onlyPlot(Rig rig, Vec3i size) { return onlyPlots(rig, size, 1).getFirst(); }
+
+    /** So many plots are free now, whatever the other tests have left, and the next sets get them in this order. */
+    static List<BlockPos> onlyPlots(Rig rig, Vec3i size, int count) {
+        MachineSites.allocate(rig.storage, size); // Until somebody has asked for one, there is no list either.
         var sites = rig.storage.getDataStorage().get(new SavedData.Factory<MachineSites>(() -> null, (tag, registries) -> null), "appliedworkshops_sites");
         while (sites.save(new CompoundTag(), rig.storage.registryAccess()).getLongArray("EmptyPlots").length > 0) MachineSites.allocate(rig.storage, size);
-        BlockPos plot = MachineSites.allocate(rig.storage, size);
-        MachineSites.release(rig.storage, rig.room, new Machine(UUID.randomUUID(), plot, Direction.NORTH, ItemStack.EMPTY, new Area(size, 1, GlobalPos.of(rig.level.dimension(), plot), BlockPos.ZERO)));
-        return plot;
+        var plots = Stream.generate(() -> MachineSites.allocate(rig.storage, size)).limit(count).toList();
+        for (BlockPos plot : plots) MachineSites.release(rig.storage, rig.room, new Machine(UUID.randomUUID(), plot, Direction.NORTH, ItemStack.EMPTY, new Area(size, 1, GlobalPos.of(rig.level.dimension(), plot), BlockPos.ZERO)));
+        return plots;
     }
 
     private static boolean barrel(Rig rig, BlockPos pos) { return rig.storage.getBlockEntity(pos) instanceof BarrelBlockEntity barrel && barrel.countItem(Items.DIAMOND) == 7; }

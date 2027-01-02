@@ -132,13 +132,14 @@ public final class RoomStore extends SavedData {
     /**
      * Versions that only read format 1 know nothing of installations, surges and machines with a queue of their own, and those that read 2 nothing
      * of what has been set for single blocks of an installation, not even while that is out in the world. Those that read 3 know no clickers. They would
-     * drop it without a word, so such a save is marked: an older version then refuses to start and leaves the file alone.
+     * drop it without a word, so such a save is marked: an older version then refuses to start and leaves the file alone. Those that read 4 would take the rows of Advanced AE for AE2's, and bring
+     * in on any side what is still in line for a certain one.
      */
     private static int format(Machine m) {
         return !m.kept.isEmpty() || m.boosts.stream().anyMatch(boost -> !boost.clicker.isEmpty()) ? 4 : m.installed() > m.surges || !m.marks.isEmpty() ? 3 : m.area != null || m.surges > 0 || m.waits() ? 2 : 1;
     }
     private static int format(Room room) {
-        return !room.away.isEmpty() ? 3 : room.workshops.stream().flatMap(w -> w.machines.stream()).mapToInt(RoomStore::format).max().orElse(1);
+        return room.workshops.stream().anyMatch(w -> w.advanced > 0 || w.machines.stream().anyMatch(m -> m.queues().stream().anyMatch(part -> !part.sides.isEmpty()))) ? 5 : !room.away.isEmpty() ? 3 : room.workshops.stream().flatMap(w -> w.machines.stream()).mapToInt(RoomStore::format).max().orElse(1);
     }
     @Override public CompoundTag save(CompoundTag tag, Provider lookup) {
         tag.putInt("Format", Math.max(quarantinedFormat, rooms.values().stream().mapToInt(RoomStore::format).max().orElse(1)));
@@ -221,6 +222,7 @@ public final class RoomStore extends SavedData {
         tag.putString("Name", w.name);
         if (w.namesake != Items.AIR) tag.putString("Namesake", BuiltInRegistries.ITEM.getKey(w.namesake).toString());
         tag.putInt("Providers", w.providers);
+        if (w.advanced > 0) tag.putInt("Advanced", w.advanced);
         tag.putBoolean("Blocking", w.blocking);
         if (w.schedule != SchedulingMode.DEFAULT) tag.putString("Schedule", w.schedule.name());
         tag.putIntArray("Faces", w.faces);
@@ -234,7 +236,7 @@ public final class RoomStore extends SavedData {
             if (stack.isEmpty()) continue;
             var entry = new CompoundTag();
             entry.putInt("Index", i);
-            entry.put("Stack", stack.save(lookup));
+            entry.put("Stack", Workshop.lost(stack) instanceof CompoundTag saved ? saved : stack.save(lookup));
             patterns.add(entry);
         }
         tag.put("Patterns", patterns);
@@ -314,7 +316,7 @@ public final class RoomStore extends SavedData {
     static RoomStore read(CompoundTag data, Provider lookup) {
         var store = new RoomStore();
         int format = data.getInt("Format");
-        if (format < 1 || format > 4 || !data.contains("Rooms", Tag.TAG_LIST))
+        if (format < 1 || format > 5 || !data.contains("Rooms", Tag.TAG_LIST))
             throw new IllegalArgumentException("Unknown machine room save format");
         ListTag entries = data.getList("Rooms", Tag.TAG_COMPOUND);
         if (entries.size() != ((ListTag)data.get("Rooms")).size())
@@ -358,6 +360,8 @@ public final class RoomStore extends SavedData {
                 }
                 store.add(r);
                 int kept = r.workshops.stream().flatMap(w -> w.machines.stream()).mapToInt(m -> m.kept.size()).sum();
+                long lost = r.workshops.stream().flatMap(w -> w.patterns.stream()).filter(stack -> Workshop.lost(stack) != null).count();
+                if (lost > 0) LOG.warn("{} patterns in room {} cannot be read. They are kept until their mod is back", lost, r.id);
                 if (kept > 0) LOG.warn("{} clickers in room {} cannot be read. They do nothing, and are kept until their mod is back", kept, r.id);
             } catch (RuntimeException unresolved) {
                 store.quarantined.add(t.copy());
@@ -394,6 +398,7 @@ public final class RoomStore extends SavedData {
     private static Workshop readWorkshop(CompoundTag tag, Provider lookup) {
         var w = new Workshop(tag.getUUID("Id"), tag.getString("Name"));
         w.resize(tag.getInt("Providers"));
+        w.advanced = Math.clamp(tag.getInt("Advanced"), 0, w.providers);
         w.blocking = tag.getBoolean("Blocking");
         for (var mode : SchedulingMode.values()) if (mode.name().equals(tag.getString("Schedule"))) w.schedule = mode;
         int[] faces = tag.getIntArray("Faces");
@@ -404,7 +409,8 @@ public final class RoomStore extends SavedData {
         var patterns = tag.getList("Patterns", Tag.TAG_COMPOUND);
         for (int i = 0; i < patterns.size(); i++) {
             var p = patterns.getCompound(i);
-            w.patterns.set(p.getInt("Index"), readItem(lookup,p.getCompound("Stack")));
+            // Without its mod it cannot be used, but everything else in here can.
+            w.patterns.set(p.getInt("Index"), known(lookup, p.getCompound("Stack")).orElseGet(() -> Workshop.lost(p.getCompound("Stack"))));
         }
         var machines = tag.getList("Machines", Tag.TAG_COMPOUND);
         for (int i = 0; i < machines.size(); i++) {

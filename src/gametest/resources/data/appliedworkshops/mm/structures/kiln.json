@@ -1,0 +1,13 @@
+{
+  "name": "Test Kiln",
+  "controllerIds": "mm:aw_kiln",
+  "layout": [["BBB", "BBB", "BBB"], ["BBB", "B B", "BBB"], ["ICO", "F E", "BWB"]],
+  "key": {
+    "B": { "block": "minecraft:bricks", "allowHelper": true },
+    "I": { "port": "mm:aw_crate", "input": true },
+    "O": { "port": "mm:aw_crate", "input": false },
+    "F": { "port": "mm:aw_tank", "input": true },
+    "W": { "port": "mm:aw_tank", "input": false },
+    "E": { "port": "mm:aw_battery", "input": true }
+  }
+}

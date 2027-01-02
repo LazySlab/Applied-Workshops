@@ -2,6 +2,7 @@ package dev.appliedworkshops;
 
 import appeng.me.cluster.IAEMultiBlock;
 import blusunrize.immersiveengineering.common.blocks.generic.PostBlock;
+import com.mojang.logging.LogUtils;
 import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -30,6 +31,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -50,7 +52,7 @@ import org.jetbrains.annotations.Nullable;
 final class Structures {
     private static final boolean IMMERSIVE = ModList.get().isLoaded("immersiveengineering"),
             INDUSTRIAL = ModList.get().isLoaded("modern_industrialization"), MEKANISM = ModList.get().isLoaded("mekanism"),
-            BEES = ModList.get().isLoaded("modularbees");
+            BEES = ModList.get().isLoaded("modularbees"), MASTERFUL = ModList.get().isLoaded("mm") && Masterful.KNOWN;
 
     private Structures() {}
 
@@ -70,7 +72,7 @@ final class Structures {
         Selection found = IMMERSIVE ? Immersive.find(level, tile) : null;
         if (found == null && MEKANISM) found = Mekanism.find(level, tile);
         if (found == null && BEES) found = Bees.find(level, tile);
-        return found == null && INDUSTRIAL ? Industrial.find(level, pos) : found;
+        return found == null ? told(level, new BoundingBox(pos)).get(pos) : found;
     }
 
     /**
@@ -78,7 +80,7 @@ final class Structures {
      * not fit into this one is cut. Asking {@link #at} for each block would search the same controllers over and over.
      */
     static Map<BlockPos, Selection> touching(ServerLevel level, BoundingBox box) {
-        Map<BlockPos, Selection> found = INDUSTRIAL ? Industrial.touching(level, box) : new LinkedHashMap<>();
+        Map<BlockPos, Selection> found = told(level, box);
         for (BlockPos pos : BlockPos.betweenClosed(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ())) {
             BlockEntity tile = level.getBlockEntity(pos);
             if (tile == null || found.values().stream().anyMatch(known -> known.box().isInside(pos))) continue;
@@ -92,12 +94,39 @@ final class Structures {
         return found;
     }
 
-    /** All around a finished structure or a double chest there is one content to be seen. Only the hatches of Modern Industrialization have their own. */
+    /** Most parts of some structures are plain blocks that know nothing, but every controller knows its parts. */
+    private static Map<BlockPos, Selection> told(ServerLevel level, BoundingBox box) {
+        var found = new LinkedHashMap<BlockPos, Selection>();
+        if (!INDUSTRIAL && !MASTERFUL) return found;
+        var near = box.inflatedBy(Area.MAX_EDGE - 1);
+        for (int x = SectionPos.blockToSectionCoord(near.minX()); x <= SectionPos.blockToSectionCoord(near.maxX()); x++) {
+            for (int z = SectionPos.blockToSectionCoord(near.minZ()); z <= SectionPos.blockToSectionCoord(near.maxZ()); z++) {
+                var chunk = level.getChunkSource().getChunkNow(x, z);
+                if (chunk == null) continue;
+                for (BlockEntity tile : List.copyOf(chunk.getBlockEntities().values())) {
+                    var parts = INDUSTRIAL ? Industrial.parts(tile) : null;
+                    if (parts == null && MASTERFUL) parts = Masterful.parts(tile);
+                    if (parts == null) continue;
+                    BlockPos main = tile.getBlockPos();
+                    // Structures may share casings, so the controller is the better name where it is there.
+                    var here = box.isInside(main) ? Optional.of(main) : parts.stream().filter(box::isInside).findFirst();
+                    var all = Stream.concat(Stream.of(main), parts.stream()).toList();
+                    here.ifPresent(part -> found.putIfAbsent(part, new Selection(level.dimension(), BoundingBox.encapsulatingPositions(all).orElseThrow(), main)));
+                }
+            }
+        }
+        return found;
+    }
+
+    private static final String GATEWAY = "mm:input_gateway"; // It shows what is in all of the hatches once more.
+    private static String name(ServerLevel level, BlockPos pos) { return BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()).toString(); }
+    /** All around a finished structure or a double chest there is one content to be seen. Only the hatches of some have their own. */
     static Collection<List<Opening>> together(ServerLevel level, BoundingBox box, List<Opening> openings) {
         var wholes = touching(level, box).values();
-        return openings.stream().collect(Collectors.groupingBy(opening -> {
+        return openings.stream().filter(opening -> !name(level, opening.pos).equals(GATEWAY)).collect(Collectors.groupingBy(opening -> {
             BlockPos pos = opening.pos;
-            if (INDUSTRIAL && Industrial.hatch(level.getBlockEntity(pos))) return pos;
+            BlockEntity tile = level.getBlockEntity(pos);
+            if (INDUSTRIAL && Industrial.hatch(tile) || masterful(tile)) return pos;
             for (var whole : wholes) if (whole.box().isInside(pos)) return whole.main();
             BoundingBox thing = bound(level, pos);
             return thing == null ? pos : AreaRules.min(thing);
@@ -291,8 +320,14 @@ final class Structures {
     }
     /** Whether it is good for nothing without the rest of its structure. */
     static boolean part(@Nullable BlockEntity tile) {
-        return IMMERSIVE && Immersive.part(tile) || MEKANISM && Mekanism.part(tile) || INDUSTRIAL && Industrial.hatch(tile) || BEES && Bees.part(tile);
+        return IMMERSIVE && Immersive.part(tile) || MEKANISM && Mekanism.part(tile) || INDUSTRIAL && Industrial.hatch(tile) || BEES && Bees.part(tile) || masterful(tile);
     }
+    /** A controller or a hatch of Masterful Machinery. Nothing in their names or their data says so to others. */
+    static boolean masterful(@Nullable BlockEntity tile) { return MASTERFUL && Masterful.part(tile); }
+    /** Whether it works once in a tick, no matter how often it is told to. */
+    static boolean paced(BlockEntity tile) { return MASTERFUL && Masterful.CONTROLLER.isInstance(tile); }
+    /** Whether they can be taken as a whole at all. */
+    static boolean masterful() { return MASTERFUL; }
 
     /** The finished structures inside of a box, but for those that each block knows about by itself. The smallest come first. Installations with surges ask once a second. */
     static List<Selection> wholes(ServerLevel level, BoundingBox box) {
@@ -305,7 +340,7 @@ final class Structures {
                 if (whole != null) found.add(whole);
             }
         });
-        if (INDUSTRIAL) found.addAll(Industrial.touching(level, box).values()); // Some are rings, with room for others in the middle.
+        found.addAll(told(level, box).values()); // Some are rings, with room for others in the middle.
         return found.stream().filter(whole -> AreaRules.holds(box, whole.box())).sorted(Comparator.comparingInt(whole -> AreaRules.volume(whole.box()))).toList();
     }
 
@@ -423,32 +458,50 @@ final class Structures {
             return tile instanceof aztech.modern_industrialization.machines.multiblocks.HatchBlockEntity;
         }
 
-        /** Most parts are plain blocks that know nothing, but every controller knows its parts. */
-        static @Nullable Selection find(ServerLevel level, BlockPos pos) {
-            return touching(level, new BoundingBox(pos)).get(pos);
+        static @Nullable Collection<BlockPos> parts(BlockEntity tile) {
+            return tile instanceof aztech.modern_industrialization.machines.multiblocks.MultiblockMachineBlockEntity controller && controller.isShapeValid()
+                    ? controller.createShapeMatcher().getPositions() : null;
+        }
+    }
+
+    /** The machines that packs make up themselves with Masterful Machinery. Nobody publishes what is in there for others, so it is looked up by name, and if it is not there, such a machine is nothing special. */
+    private static final class Masterful {
+        static final boolean KNOWN;
+        private static final Class<?> CONTROLLER, PORT;
+        private static final Method STRUCTURE, PARTS;
+
+        static {
+            Class<?> controller = null, port = null;
+            Method structure = null, parts = null;
+            try {
+                controller = Class.forName("io.ticticboom.mods.mm.controller.machine.register.MachineControllerBlockEntity");
+                port = Class.forName("io.ticticboom.mods.mm.port.IPortBlockEntity");
+                structure = controller.getMethod("getStructure");
+                parts = structure.getReturnType().getMethod("getPositions", Level.class, BlockPos.class);
+            } catch (ReflectiveOperationException | LinkageError other) {
+                LogUtils.getLogger().warn("This version of Masterful Machinery is not known, its machines will not be taken as a whole", other);
+            }
+            CONTROLLER = controller;
+            PORT = port;
+            STRUCTURE = structure;
+            PARTS = parts;
+            KNOWN = parts != null;
         }
 
-        static Map<BlockPos, Selection> touching(ServerLevel level, BoundingBox box) {
-            var found = new LinkedHashMap<BlockPos, Selection>();
-            var near = box.inflatedBy(Area.MAX_EDGE - 1);
-            for (int x = SectionPos.blockToSectionCoord(near.minX()); x <= SectionPos.blockToSectionCoord(near.maxX()); x++) {
-                for (int z = SectionPos.blockToSectionCoord(near.minZ()); z <= SectionPos.blockToSectionCoord(near.maxZ()); z++) {
-                    var chunk = level.getChunkSource().getChunkNow(x, z);
-                    if (chunk == null) continue;
-                    for (BlockEntity tile : chunk.getBlockEntities().values()) {
-                        if (!(tile instanceof aztech.modern_industrialization.machines.multiblocks.MultiblockMachineBlockEntity controller)
-                                || !controller.isShapeValid()) continue;
-                        BlockPos main = controller.getBlockPos();
-                        var parts = controller.createShapeMatcher().getPositions();
-                        parts.add(main);
-                        // Structures may share casings, so the controller is the better name where it is there.
-                        var here = box.isInside(main) ? Optional.of(main) : parts.stream().filter(box::isInside).findFirst();
-                        here.ifPresent(part -> found.putIfAbsent(part, new Selection(
-                                level.dimension(), BoundingBox.encapsulatingPositions(parts).orElseThrow(), main)));
-                    }
-                }
+        static boolean part(@Nullable BlockEntity tile) { return controller(tile) || PORT.isInstance(tile); }
+        /** Those of one block are made from it. */
+        private static boolean controller(@Nullable BlockEntity tile) { return tile != null && tile.getClass() == CONTROLLER; }
+
+        /** Null for anything else, and while it is not finished. It looks whether all of them are there. */
+        static @Nullable Collection<BlockPos> parts(BlockEntity tile) {
+            if (!controller(tile)) return null;
+            try {
+                Object structure = STRUCTURE.invoke(tile);
+                var parts = structure == null ? List.of() : (List<?>) PARTS.invoke(structure, tile.getLevel(), tile.getBlockPos());
+                return parts.isEmpty() ? null : parts.stream().map(BlockPos.class::cast).toList();
+            } catch (ReflectiveOperationException unknown) {
+                return null;
             }
-            return found;
         }
     }
 }

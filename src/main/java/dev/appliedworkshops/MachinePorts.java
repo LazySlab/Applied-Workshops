@@ -23,7 +23,9 @@ import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -144,10 +146,13 @@ public final class MachinePorts {
         }
 
         @Override public BlockEntity newBlockEntity(BlockPos pos, BlockState state) { return new Port(pos, state); }
+        @Override protected boolean canBeReplaced(BlockState state, Fluid fluid) { return false; } // A plenisher would pour its water right into it.
         @Override protected RenderShape getRenderShape(BlockState state) { return RenderShape.INVISIBLE; }
         @Override protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext ctx) {
-            return Shapes.empty();
+            return Shapes.block(); // It stops the beam of a laser, which would dig through the next machine.
         }
+        @Override protected VoxelShape getOcclusionShape(BlockState state, BlockGetter level, BlockPos pos) { return Shapes.empty(); }
+        @Override protected boolean propagatesSkylightDown(BlockState state, BlockGetter level, BlockPos pos) { return true; }
     }
 
     static final class Port extends BlockEntity implements IItemHandler, IFluidHandler {
@@ -193,8 +198,10 @@ public final class MachinePorts {
             Room room = RoomStore.get(storage).byId(roomId);
             if (room == null || room.core == null) return null;
             ServerLevel home = storage.getServer().getLevel(room.core.dimension());
-            if (home == null || !home.isLoaded(room.core.pos())
-                    || !(home.getBlockEntity(room.core.pos()) instanceof CoreBlockEntity core)
+            BlockPos at = room.core.pos();
+            // Asking the level would keep that chunk for another tick, and with a machine that asks every tick it would never be let go.
+            LevelChunk around = home == null ? null : home.getChunkSource().getChunkNow(at.getX() >> 4, at.getZ() >> 4);
+            if (around == null || !(around.getBlockEntity(at, LevelChunk.EntityCreationType.IMMEDIATE) instanceof CoreBlockEntity core)
                     || core.isRemoved() || core.room() != room) return null;
             var destination = served(core, room, true);
             if (destination == null) destination = served(core, room, false);

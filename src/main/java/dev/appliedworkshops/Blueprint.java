@@ -86,7 +86,7 @@ final class Blueprint {
     private static final Logger LOG = LogUtils.getLogger();
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private static final boolean MEKANISM = ModList.get().isLoaded("mekanism");
-    private static final Pattern SHIFTED = Pattern.compile("mekanism:(bounding_block|electric_pump|\\w+_transporter)|powah:energizing_rod\\w*"),
+    private static final Pattern SHIFTED = Pattern.compile("mekanism:(bounding_block|electric_pump|fluidic_plenisher|\\w+_transporter)|powah:energizing_rod\\w*"),
             /** These hold on to whatever gives them power, and ask the level itself for that. So on their own they would seem to fall wherever they are. */
             POWERED = Pattern.compile("powah:(energizing_rod|ender_gate)_\\w+");
 
@@ -493,6 +493,9 @@ final class Blueprint {
         }
     }
 
+    /** What a single block takes along to this place. */
+    CompoundTag tile(BlockPos pos) { return tiles(pos, EVERYWHERE).getOrDefault(pos, new CompoundTag()); }
+
     /** Ready to load at the new place. Always copies, because loading may eat the tag. */
     private Map<BlockPos, CompoundTag> tiles(BlockPos min, Predicate<ChunkPos> where) {
         Map<BlockPos, CompoundTag> found = new LinkedHashMap<>();
@@ -513,14 +516,17 @@ final class Blueprint {
      * Mekanism machines larger than one block fill the rest with stand-ins, and those know their machine by its place in
      * the world. Left alone, breaking one would later remove whatever is at the old place by then. Items on their way
      * through a transporter remember where they came from, and go back there if nobody takes them. A pump goes back to
-     * where it has found something before, however far that is. And each of Powah's rods charges one orb that it has picked.
+     * where it has found something before, however far that is, and a plenisher goes on where it has left off. And each of
+     * Powah's rods charges one orb that it has picked.
      */
     private static void shift(CompoundTag tag, BlockPos by) {
         if (!shifts(tag.getString("id"))) return;
         for (String key : List.of("main", "OrbPos")) NbtUtils.readBlockPos(tag, key).ifPresent(at -> tag.put(key, NbtUtils.writeBlockPos(at.offset(by))));
-        int[] nodes = tag.getIntArray("recurring_nodes");
-        for (int i = 0; i < nodes.length; i++) nodes[i] += i % 3 == 0 ? by.getX() : i % 3 == 1 ? by.getY() : by.getZ();
-        if (nodes.length > 0) tag.putIntArray("recurring_nodes", nodes);
+        for (String key : List.of("recurring_nodes", "active_nodes", "used_nodes")) {
+            int[] nodes = tag.getIntArray(key);
+            for (int i = 0; i < nodes.length; i++) nodes[i] += i % 3 == 0 ? by.getX() : i % 3 == 1 ? by.getY() : by.getZ();
+            if (nodes.length > 0) tag.putIntArray(key, nodes);
+        }
         for (Tag item : tag.getList("items", Tag.TAG_COMPOUND)) {
             for (String key : List.of("original_location", "home_location")) {
                 long at = ((CompoundTag) item).getLong(key);

@@ -109,7 +109,7 @@ final class Stay extends RealSite {
         dry(rooms, stored.pos);
         h.assertTrue(stored.chunks().size() <= 4 && stored.chunks().stream().allMatch(this::ticking), "Its chunks do not run: " + stored.chunks());
         var ground = new ChunkPos(stored.pos);
-        h.assertTrue(ground.x < 0 && ground.z < 0 && ground.x % 4 == 0 && ground.z % 4 == 0, "Among the single machines: " + ground);
+        h.assertTrue(ground.x < -8 && ground.z < -8 && ground.x % 8 == -2 && ground.z % 8 == -2, "Not on a plot of its own: " + ground);
     }
 
     private boolean ticking(ChunkPos chunk) {

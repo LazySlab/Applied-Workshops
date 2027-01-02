@@ -88,6 +88,7 @@ final class AreaSmoke {
     }
 
     private void run() throws Exception {
+        AdvancedSmoke.run(this);
         OrderSmoke.run(this);
         LagSmoke.run(this);
         boolean mekanism = ModList.get().isLoaded("mekanism");

@@ -59,7 +59,7 @@ import owmii.powah.block.energizing.EnergizingOrbTile;
 @GameTestHolder("appliedworkshops")
 @PrefixGameTestTemplate(false)
 public final class BoostTests {
-    private static int slot(Machine set, BlockPos block) { return 1 + Area.place(block.subtract(set.pos)); }
+    static int slot(Machine set, BlockPos block) { return 1 + Area.place(block.subtract(set.pos)); }
     static int in(Machine set, BlockPos block) { return set.boosts.stream().filter(boost -> boost.at.equals(block)).mapToInt(boost -> boost.surges).sum(); }
     /** In the hand, in the bag and in the machines. */
     private static int all(AssetTests.Rig r) {
@@ -71,7 +71,7 @@ public final class BoostTests {
     private static CompoundTag shown(AssetTests.Rig r) {
         return CoreSnapshot.capture(r.core, r.owner, CoreMenu.Tab.PATTERNS, r.shop.id, 0, 0).getList("machines", Tag.TAG_COMPOUND).getCompound(0);
     }
-    private static Component click(AssetTests.Rig r, Machine m, int slot, int button) {
+    static Component click(AssetTests.Rig r, Machine m, int slot, int button) {
         int before = all(r);
         var error = CoreActions.execute(r.owner, r.core, "surge", r.shop.id, slot, button, m.id.toString());
         r.h.assertTrue(all(r) == before, "Button " + button + " on " + slot + " made " + before + " surges into " + all(r));

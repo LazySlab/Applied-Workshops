@@ -50,6 +50,7 @@ public final class MachineMover {
         Awake.register();
         Errand.register();
         MoveJournal.register(bus);
+        StandIns.register();
     }
 
     public static boolean hasRecovery(ServerLevel home, Room room, Workshop group) {
@@ -351,8 +352,7 @@ public final class MachineMover {
                     || !owns(from, src, original) || from.getBlockState(src) != state
                     || !owns(to, dst, shell) || to.getBlockState(dst) != placed) return message("changed");
             var set = Blueprint.capture(from, src, new Vec3i(1, 1, 1));
-            CompoundTag data = set.tiles.getOrDefault(BlockPos.ZERO, new CompoundTag());
-            BlockEntity restored = BlockEntity.loadStatic(dst, placed, data.copy(), to.registryAccess());
+            BlockEntity restored = BlockEntity.loadStatic(dst, placed, set.tile(dst), to.registryAccess());
             if (restored == null || restored.getType() != original.getType()) return logged(message("not_moved"), room, from, src);
             if (!owns(from, src, original) || !owns(to, dst, shell)) return message("changed");
             try (var step = MoveJournal.begin(from.getServer(), new MoveJournal.Move(room, group, machine,

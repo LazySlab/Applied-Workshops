@@ -4,11 +4,12 @@ plugins {
 }
 
 group = 'dev.appliedworkshops'
-version = '1.1.1'
+version = '1.1.2'
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 def localMods = file(providers.gradleProperty('modsDir').getOrElse('local-mods'))
 def extraMods = file(providers.gradleProperty('extraModsDir').getOrElse(localMods.absolutePath))
+def moreMods = file(providers.gradleProperty('moreModsDir').getOrElse('local-mods'))
 // One jar per mod by the start of its file name, so the same build also runs against another pack's versions.
 def jars = { File dir, String... prefixes ->
     def all = dir.listFiles() ?: new File[0]
@@ -18,6 +19,8 @@ def jars = { File dir, String... prefixes ->
         found[0]
     })
 }
+// Only for the tests, and only if it is there: packs make their own machines with it, and ours are in src/gametest/config.
+def masterful = (moreMods.listFiles() ?: new File[0]).find { it.name ==~ /MasterfulMachinery-.*\.jar/ }
 def minimal = providers.gradleProperty('minimal').isPresent()
 def benchmark = providers.gradleProperty('benchmark').isPresent()
 def testing = providers.gradleProperty('gameTests').isPresent() || benchmark
@@ -27,7 +30,7 @@ if (testing) {
     // expose integration fixtures to the classloader in the AE2-only server profile.
     sourceSets.main.java.srcDir 'src/gametest/java'
     if (minimal) {
-        def baseTests = ['AssetTests.java', 'PlacementTests.java', 'CoreActionsTests.java', 'SupplyTests.java', 'NetworkPowerTests.java', 'PickupTests.java', 'RowsTests.java', 'CardTests.java', 'OrderTests.java', 'AccessTests.java', 'AutoRig.java', 'Cpu.java']
+        def baseTests = ['AssetTests.java', 'PlacementTests.java', 'CoreActionsTests.java', 'SupplyTests.java', 'NetworkPowerTests.java', 'PickupTests.java', 'RowsTests.java', 'CardTests.java', 'OrderTests.java', 'AccessTests.java', 'AutoRig.java', 'Cpu.java', 'Tidy.java']
         sourceSets.main.java.exclude { file ->
             !file.directory && file.file.toPath().startsWith(project.file('src/gametest/java').toPath()) && !baseTests.contains(file.name)
         }
@@ -107,9 +110,11 @@ neoForge {
             type = 'gameTestServer'
             gameDirectory = testDir
             systemProperty 'aw.testChannels', channelTest
+            // -Plane=2/4 is the second of four servers that share the tests, each in a copy of its own.
+            systemProperty 'aw.lane', providers.gradleProperty('lane').getOrElse('')
             systemProperty 'neoforge.enabledGameTestNamespaces', 'appliedworkshops'
-            // Every test has a player of its own, and the game keeps the advancements of all of them.
-            jvmArguments.addAll('-Xmx6g', '-XX:ActiveProcessorCount=5')
+            // A quarter of this is in use, however many tests there are, as long as Tidy gets everything that they leave behind.
+            jvmArguments.addAll('-Xmx4g', '-XX:ActiveProcessorCount=5')
         }
     }
     mods { appliedworkshops { sourceSet sourceSets.main } }
@@ -121,7 +126,7 @@ def addons = jars(localMods, 'Mekanism-', 'Applied-Mekanistics-', 'AppliedFlux-'
 def enderio = jars(extraMods, 'enderio-')
 def integrationMods = jars(extraMods, 'industrialforegoing-', 'titanium-', 'ironfurnaces-', 'ExtendedAE-', 'Jade-',
         'industrial-foregoing-souls-', 'soulplied_energistics-', 'Modern-Industrialization-', 'ImmersiveEngineering-', 'ModularBees-',
-        'productivebees-', 'MysticalAgriculture-', 'ftb-teams-', 'tiab-', 'justdirethings-')
+        'productivebees-', 'MysticalAgriculture-', 'ftb-teams-', 'tiab-', 'justdirethings-', 'AdvancedAE-')
 def jei = jars(extraMods, 'jei-')
 def extras = providers.gradleProperty('extras').isPresent()
 dependencies {
@@ -133,9 +138,10 @@ dependencies {
     if (testing && !minimal) compileOnly jars(extraMods, 'Powah-', 'xycraft_core-', 'xycraft_machines-', 'FluxNetworks-', 'ftb-library-') // To look at what they count.
     if (!minimal) {
         localRuntime addons
-        if (extras) localRuntime jei // Nothing a test server would use.
+        if (extras || testing && masterful) localRuntime jei // Nothing a test server would use, but one of them asks for it.
+        if (testing && masterful) localRuntime files(masterful)
         if (testing || extras) {
-            localRuntime integrationMods, enderio, jars(extraMods, 'athena-', 'AdvancedAE-', 'geckolib-')
+            localRuntime integrationMods, enderio, jars(extraMods, 'athena-', 'geckolib-')
             // Machines that "install another one" only knows by their saved fields, whole structures, and drawers.
             localRuntime jars(extraMods, 'functionalstorage-', 'Cucumber-', 'productivemetalworks-',
                     'HostileNeuralNetworks-', 'Placebo-', 'actuallyadditions-',
@@ -160,6 +166,11 @@ tasks.named('runGameTestServer') {
         if (!ours.exists()) ours.text = "channelMode = ${channelTest}\n"
         // Without this its machines take no FE at all. The big packs turn it on, too.
         new File(config, 'modern_industrialization-startup.toml').text = '[compat]\nbidirectionalEnergyCompat = true\n'
+    }
+}
+neoForge.runs.configureEach { run ->
+    tasks.matching { testing && run.name != 'client' && it.name == 'run' + run.name.capitalize() }.configureEach {
+        doFirst { copy { from 'src/gametest/config'; into new File(run.gameDirectory.get().asFile, 'config') } }
     }
 }
 tasks.matching { smoke && it.name == 'runClient' }.configureEach {
