@@ -34,6 +34,7 @@ ordering="AFTER"
 side="BOTH"
 
 # Optional: only the mods whose own classes we call, from the oldest version we have run with.
+# Advanced AE is none of them, as any version of it will do: see Advanced.java. Without a range Forge would take none at all.
 [[dependencies.appliedworkshops]]
 modId="appflux"
 mandatory=false

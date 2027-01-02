@@ -1,0 +1,1 @@
+{ "id": "aw_battery", "controllerIds": "mm:aw_kiln", "name": "Kiln Battery", "type": "mm:energy", "config": { "capacity": 1000000, "maxReceive": 1000000, "maxExtract": 1000000 } }

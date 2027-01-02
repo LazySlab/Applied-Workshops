@@ -22,6 +22,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SaplingBlock;
 import net.minecraft.world.phys.AABB;
@@ -200,6 +201,8 @@ public class LooseItemsTests {
             Component error = AreaMover.store(core, w, new Selection(home.dimension(), box(), main), player);
             h.assertTrue(error == null, "Not stored: " + error);
             stored = w.machines.get(w.machines.size() - 1);
+            // A tick here can be far shorter than it takes to load what is around it, and a set only has so many of them to come together.
+            for (var chunk : stored.chunks()) ChunkPos.rangeClosed(chunk, 2).forEach(near -> rooms.getChunk(near.x, near.z));
         }
 
         void leaves(Workshop w, Supplier<Component> way) {

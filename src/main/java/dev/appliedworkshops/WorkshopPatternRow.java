@@ -17,18 +17,23 @@ import net.minecraft.world.item.ItemStack;
 final class WorkshopPatternRow implements PatternContainer {
     private final CoreBlockEntity core;
     private final Workshop workshop;
-    private final int row;
+    /** Which of its kind. When a row goes in before those of Advanced AE, each of them stays what it was. */
+    final boolean advanced;
+    final int number;
     private boolean removed;
     final IManagedGridNode node;
 
-    WorkshopPatternRow(CoreBlockEntity core, Workshop workshop, int row) {
+    WorkshopPatternRow(CoreBlockEntity core, Workshop workshop, boolean advanced, int number) {
         this.core = core;
         this.workshop = workshop;
-        this.row = row;
+        this.advanced = advanced;
+        this.number = number;
         node = GridHelper.createManagedNode(this, (owner, changed) -> {})
                 .setFlags(GridFlags.CANNOT_CARRY).setIdlePowerUsage(0)
                 .setVisualRepresentation(AppliedWorkshops.CORE.get());
     }
+
+    private int row() { return advanced ? workshop.rows(false) + number : number; }
 
     void destroy() {
         removed = true;
@@ -38,12 +43,12 @@ final class WorkshopPatternRow implements PatternContainer {
     @Override public @Nullable IGrid getGrid() { return removed ? null : node.getGrid(); }
 
     @Override public boolean isVisibleInTerminal() {
-        if (removed || !node.isActive() || row >= workshop.providers || row >= workshop.onlineRows) return false;
+        if (removed || !node.isActive() || number >= workshop.rows(advanced) || row() >= workshop.onlineRows) return false;
         var room = core.room();
         return room != null && room.workshops.contains(workshop) && getGrid() == core.network().grid();
     }
 
-    @Override public long getTerminalSortOrder() { return row; }
+    @Override public long getTerminalSortOrder() { return row(); }
 
     @Override public PatternContainerGroup getTerminalGroup() {
         var room = core.room();
@@ -69,21 +74,23 @@ final class WorkshopPatternRow implements PatternContainer {
             return openedOn != null && openedOn == getGrid() && isVisibleInTerminal();
         }
 
+        private ItemStack pattern(int slot) { return workshop.patterns.get(row() * 9 + slot); }
+
         @Override public int size() { return 9; }
         @Override public int getSlotLimit(int slot) { return 1; }
         @Override public boolean isItemValid(int slot, ItemStack stack) {
-            return valid() && WorkshopNetwork.decode(core, stack) != null;
+            return valid() && Workshop.lost(pattern(slot)) == null && WorkshopNetwork.fits(core, stack, advanced);
         }
 
         @Override public ItemStack getStackInSlot(int slot) {
             lastRead = slot;
-            return valid() ? workshop.patterns.get(row * 9 + slot) : ItemStack.EMPTY;
+            return valid() && Workshop.lost(pattern(slot)) == null ? pattern(slot) : ItemStack.EMPTY;
         }
 
         @Override public void setItemDirect(int slot, ItemStack stack) {
-            if (!valid()) return;
+            if (!valid() || Workshop.lost(pattern(slot)) != null) return;
             if (!stack.isEmpty() && (stack.getCount() != 1 || !isItemValid(slot, stack))) return;
-            workshop.patterns.set(row * 9 + slot, stack);
+            workshop.patterns.set(row() * 9 + slot, stack);
             // Nobody tells us whose hand this is. The bag of whoever has something open is saved along with the index.
             if (core.getLevel() instanceof ServerLevel level) for (var player : level.getServer().getPlayerList().getPlayers()) {
                 if (player.containerMenu != player.inventoryMenu) RoomStore.get(level).users.add(player.getUUID());

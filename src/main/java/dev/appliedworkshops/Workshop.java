@@ -8,24 +8,29 @@ import appeng.api.stacks.GenericStack;
 import appeng.core.definitions.AEItems;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
+import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.NonNullList;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ItemLike;
+import org.jetbrains.annotations.Nullable;
 
 public final class Workshop {
     public final UUID id;
     /** Empty until the player names it; see {@link #label()}. */
     public String name;
-    public int providers;
+    /** All rows: first those of AE2's providers and then those of Advanced AE's, which is how many of them. */
+    public int providers, advanced;
     public ItemStack bus = ItemStack.EMPTY;
     static final int CRAFTING = 0, FUZZY = 1;
     static final List<ItemLike> CARDS = List.of(AEItems.CRAFTING_CARD, AEItems.FUZZY_CARD);
@@ -52,6 +57,9 @@ public final class Workshop {
     transient Set<AEKey> fed = Set.of(), made = Set.of();
     /** As little of each ingredient as a pattern can possibly do with, see {@link WorkshopNetwork}. */
     transient List<Map<AEKey, Long>> batches = List.of();
+    /** The sides that patterns name for what they send in, see {@link Advanced#sides}. */
+    transient Map<AEKey, Set<Direction>> aims = Map.of();
+    boolean aimsAt(Direction side) { return !aims.isEmpty() && aims.values().stream().anyMatch(sides -> sides.contains(side)); }
     final transient Turns turns = new Turns();
     final transient Feed.Goods goods = new Feed.Goods();
     public transient int onlineRows;
@@ -212,6 +220,39 @@ public final class Workshop {
         if (!bus.isEmpty()) for (Supply rule : supplies) if (key.equals(rule.key) || brings(rule, key) && machines.stream().anyMatch(machine -> machine.queues().stream().anyMatch(part -> part.known.holds(key)))) return true;
         return false;
     }
+    int rows(boolean advanced) { return advanced ? this.advanced : providers - this.advanced; }
+    /** Where the rows of that kind end, and so where the next one goes. */
+    private int end(boolean advanced) { return 9 * (advanced ? providers : rows(false)); }
+    /** Whether a slot belongs to one of Advanced AE's. */
+    boolean advanced(int slot) { return slot / 9 >= rows(false); }
+    /** The patterns in the rows behind it stay in their own ones, so they move down along with those. Returns its number. */
+    int add(boolean advanced) {
+        int at = end(advanced);
+        patterns.addAll(at, Collections.nCopies(9, ItemStack.EMPTY));
+        providers++;
+        if (advanced) this.advanced++;
+        return at / 9;
+    }
+    /** What is in the last row of that kind, which is the one that goes first. */
+    List<ItemStack> last(boolean advanced) { return patterns.subList(end(advanced) - 9, end(advanced)); }
+    void drop(boolean advanced) {
+        var row = last(advanced);
+        if (row.stream().anyMatch(stack -> !stack.isEmpty())) throw new IllegalStateException("Cannot remove populated rows");
+        row.clear();
+        providers--;
+        if (advanced) this.advanced--;
+    }
+    /** Later versions of AE2 have a sign for something whose mod is gone. Here a barrier keeps the place of a pattern, along with all that was saved of it, and nobody can take it. */
+    static ItemStack lost(CompoundTag saved) {
+        var sign = new ItemStack(Items.BARRIER);
+        sign.addTagElement(LOST, saved.copy());
+        return sign;
+    }
+    static @Nullable CompoundTag lost(ItemStack pattern) {
+        var saved = pattern.is(Items.BARRIER) ? pattern.getTagElement(LOST) : null;
+        return saved == null ? null : saved.copy();
+    }
+    private static final String LOST = "AppliedWorkshopsLost";
     public void resize(int count) {
         int slots = Math.multiplyExact(count, 9);
         if (slots < 0) throw new IllegalArgumentException("Negative row count");
@@ -222,5 +263,6 @@ public final class Workshop {
         }
         while (patterns.size() < slots) patterns.add(ItemStack.EMPTY);
         providers = count;
+        advanced = Math.min(advanced, count);
     }
 }

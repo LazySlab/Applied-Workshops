@@ -22,6 +22,7 @@ import mekanism.common.lib.transmitter.ConnectionType;
 import mekanism.common.registries.MekanismGases;
 import mekanism.common.tile.TileEntityBoundingBlock;
 import mekanism.common.tile.TileEntityEnergyCube;
+import mekanism.common.tile.base.TileEntityMekanism;
 import mekanism.common.tile.machine.TileEntityElectricPump;
 import mekanism.common.tile.machine.TileEntityIsotopicCentrifuge;
 import mekanism.common.tile.transmitter.TileEntityTransmitter;
@@ -204,6 +205,47 @@ public class AreaMoverTests {
         };
         h.startSequence().thenIdle(80).thenExecute(goesOn).thenIdle(80).thenExecute(goesOn).thenIdle(10).thenExecute(() -> t.goesIn(3)).thenIdle(80).thenExecute(goesOn).thenIdle(80)
                 .thenExecute(goesOn).thenIdle(10).thenExecute(t::comesBack).thenIdle(80).thenExecute(goesOn).thenIdle(80).thenExecute(goesOn).thenSucceed();
+    }
+
+    /** It fills a trench from one end to the other, and keeps a list of where to go on. That is in the trench that came along. */
+    @GameTest(template = "empty", timeoutTicks = 800)
+    public static void plenisher(GameTestHelper h) {
+        var t = new Stay(h, new Vec3i(5, 4, 3));
+        t.floor();
+        for (BlockPos pos : BlockPos.betweenClosed(0, 0, 0, 4, 1, 2)) t.set(pos.getX(), pos.getY(), pos.getZ(), RealSite.STONE);
+        for (int x = 1; x < 4; x++) t.set(x, 1, 1, RealSite.AIR);
+        t.install(1, 2, 1, "mekanism:fluidic_plenisher");
+        h.onEachTick(() -> ((TileEntityMekanism) t.level().getBlockEntity(t.at(1, 2, 1))).getEnergyContainers(null).get(0).setEnergy(FloatingLong.create(100_000)));
+        var steps = h.startSequence();
+        for (int x = 1; x < 4; x++) {
+            BlockPos next = new BlockPos(x, 1, 1);
+            steps.thenExecute(() -> t.cap(ForgeCapabilities.FLUID_HANDLER, 1, 2, 1, Direction.UP).fill(new FluidStack(Fluids.WATER, 1000), FluidAction.EXECUTE))
+                    .thenWaitUntil(() -> h.assertTrue(t.level().getFluidState(t.corner().offset(next)).isSource(), "No water at " + next + " " + t.level().dimension().location()))
+                    .thenIdle(30);
+            if (x == 1) steps.thenExecute(() -> t.goesIn(3));
+            if (x == 2) steps.thenExecute(() -> {
+                t.r.ok(AreaMover.putBack(t.r.core, t.r.shop, t.stored, t.r.owner)); // In what order it lists them depends on where they are.
+                t.stored = null;
+            });
+        }
+        steps.thenSucceed();
+    }
+
+    /** On its own there is nothing to fill. What is below it is how it gets its water. */
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void plenisherInABay(GameTestHelper h) {
+        var t = new Stay(h, new Vec3i(3, 3, 3));
+        t.install(1, 1, 1, "mekanism:fluidic_plenisher");
+        t.r.ok(AreaMover.storeEach(t.r.core, t.r.shop, t.selection(), t.r.owner));
+        BlockPos pos = t.r.shop.machines.get(0).pos;
+        h.onEachTick(() -> {
+            ((TileEntityMekanism) t.rooms.getBlockEntity(pos)).getEnergyContainers(null).get(0).setEnergy(FloatingLong.create(100_000));
+            t.rooms.getBlockEntity(pos).getCapability(ForgeCapabilities.FLUID_HANDLER, Direction.UP).resolve().orElseThrow().fill(new FluidStack(Fluids.WATER, 1000), FluidAction.EXECUTE);
+        });
+        h.startSequence().thenIdle(100).thenExecute(() -> {
+            for (Direction side : Direction.values()) h.assertTrue(t.rooms.getBlockEntity(pos.relative(side)) instanceof MachinePorts.Port, side + " is " + t.rooms.getBlockState(pos.relative(side)));
+            h.assertTrue(BlockPos.betweenClosedStream(pos.offset(-2, -2, -2), pos.offset(2, 2, 2)).allMatch(at -> t.rooms.getFluidState(at).isEmpty()), "It pours water around");
+        }).thenSucceed();
     }
 
     /** Machines with stand-ins for their other half, and the one that other mods may not move. */

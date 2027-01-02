@@ -1,11 +1,13 @@
 package dev.appliedworkshops;
 import appeng.me.cluster.IAEMultiBlock;
 import blusunrize.immersiveengineering.common.blocks.generic.PostBlock;
+import com.mojang.logging.LogUtils;
 import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,6 +23,7 @@ import java.util.stream.Stream;
 import net.minecraft.Util;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -28,6 +31,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -47,7 +51,7 @@ import org.jetbrains.annotations.Nullable;
 /** Finds the whole structure a block belongs to, so that one click marks all of it. Only finished ones are known to their mods. */
 final class Structures {
     private static final boolean IMMERSIVE = ModList.get().isLoaded("immersiveengineering"),
-            MEKANISM = ModList.get().isLoaded("mekanism");
+            MEKANISM = ModList.get().isLoaded("mekanism"), MASTERFUL = ModList.get().isLoaded("mm") && Masterful.KNOWN;
 
     private Structures() {}
 
@@ -65,7 +69,8 @@ final class Structures {
     private static @Nullable Selection multiblock(ServerLevel level, BlockPos pos) {
         BlockEntity tile = level.getBlockEntity(pos);
         Selection found = IMMERSIVE ? Immersive.find(level, tile) : null;
-        return found == null && MEKANISM ? Mekanism.find(level, tile) : found;
+        if (found == null && MEKANISM) found = Mekanism.find(level, tile);
+        return found == null ? told(level, new BoundingBox(pos)).get(pos) : found;
     }
 
     /**
@@ -73,7 +78,7 @@ final class Structures {
      * not fit into this one is cut. Asking {@link #at} for each block would search the same controllers over and over.
      */
     static Map<BlockPos, Selection> touching(ServerLevel level, BoundingBox box) {
-        Map<BlockPos, Selection> found = new LinkedHashMap<>();
+        Map<BlockPos, Selection> found = told(level, box);
         for (BlockPos pos : BlockPos.betweenClosed(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ())) {
             BlockEntity tile = level.getBlockEntity(pos);
             if (tile == null || found.values().stream().anyMatch(known -> known.box().isInside(pos))) continue;
@@ -86,11 +91,37 @@ final class Structures {
         return found;
     }
 
-    /** All around a finished structure or a double chest there is one content to be seen. */
+    /** Most parts of some structures are plain blocks that know nothing, but every controller knows its parts. */
+    private static Map<BlockPos, Selection> told(ServerLevel level, BoundingBox box) {
+        var found = new LinkedHashMap<BlockPos, Selection>();
+        if (!MASTERFUL) return found;
+        var near = box.inflatedBy(Area.MAX_EDGE - 1);
+        for (int x = SectionPos.blockToSectionCoord(near.minX()); x <= SectionPos.blockToSectionCoord(near.maxX()); x++) {
+            for (int z = SectionPos.blockToSectionCoord(near.minZ()); z <= SectionPos.blockToSectionCoord(near.maxZ()); z++) {
+                var chunk = level.getChunkSource().getChunkNow(x, z);
+                if (chunk == null) continue;
+                for (BlockEntity tile : List.copyOf(chunk.getBlockEntities().values())) {
+                    var parts = Masterful.parts(tile);
+                    if (parts == null) continue;
+                    BlockPos main = tile.getBlockPos();
+                    // Structures may share casings, so the controller is the better name where it is there.
+                    var here = box.isInside(main) ? Optional.of(main) : parts.stream().filter(box::isInside).findFirst();
+                    var all = Stream.concat(Stream.of(main), parts.stream()).toList();
+                    here.ifPresent(part -> found.putIfAbsent(part, new Selection(level.dimension(), BoundingBox.encapsulatingPositions(all).orElseThrow(), main)));
+                }
+            }
+        }
+        return found;
+    }
+
+    private static final String GATEWAY = "mm:input_gateway"; // It shows what is in all of the hatches once more.
+    private static String name(ServerLevel level, BlockPos pos) { return BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()).toString(); }
+    /** All around a finished structure or a double chest there is one content to be seen. Only the hatches of some have their own. */
     static Collection<List<Opening>> together(ServerLevel level, BoundingBox box, List<Opening> openings) {
         var wholes = touching(level, box).values();
-        return openings.stream().collect(Collectors.groupingBy(opening -> {
+        return openings.stream().filter(opening -> !name(level, opening.pos).equals(GATEWAY)).collect(Collectors.groupingBy(opening -> {
             BlockPos pos = opening.pos;
+            if (masterful(level.getBlockEntity(pos))) return pos;
             for (var whole : wholes) if (whole.box().isInside(pos)) return whole.main();
             BoundingBox thing = bound(level, pos);
             return thing == null ? pos : AreaRules.min(thing);
@@ -284,8 +315,14 @@ final class Structures {
     }
     /** Whether it is good for nothing without the rest of its structure. */
     static boolean part(@Nullable BlockEntity tile) {
-        return IMMERSIVE && Immersive.part(tile) || MEKANISM && Mekanism.part(tile);
+        return IMMERSIVE && Immersive.part(tile) || MEKANISM && Mekanism.part(tile) || masterful(tile);
     }
+    /** A controller or a hatch of Masterful Machinery. Nothing in their names or their data says so to others. */
+    static boolean masterful(@Nullable BlockEntity tile) { return MASTERFUL && Masterful.part(tile); }
+    /** Whether they can be taken as a whole at all. */
+    static boolean masterful() { return MASTERFUL; }
+    /** To be asked before the mods are asked whether all of this may be broken, and run once they have answered. */
+    static Runnable asking(ServerLevel level, BoundingBox box) { return MASTERFUL ? Masterful.asking(level, box) : () -> {}; }
 
     /** The finished structures inside of a box, but for those that each block knows about by itself. The smallest come first. Installations with surges ask once a second. */
     static List<Selection> wholes(ServerLevel level, BoundingBox box) {
@@ -297,6 +334,7 @@ final class Structures {
                 if (whole != null) found.add(whole);
             }
         });
+        found.addAll(told(level, box).values()); // There may be room for others inside of them.
         return found.stream().filter(whole -> AreaRules.holds(box, whole.box())).sorted(Comparator.comparingInt(whole -> AreaRules.volume(whole.box()))).toList();
     }
 
@@ -378,6 +416,74 @@ final class Structures {
             if (rest == null) return null;
             var parts = Stream.concat(Stream.of(main), rest.getPositions(main, state)).toList();
             return new Selection(level.dimension(), BoundingBox.encapsulatingPositions(parts).orElseThrow(), main.immutable());
+        }
+    }
+
+    /** The machines that packs make up themselves with Masterful Machinery. Nobody publishes what is in there for others, so it is looked up by name, and if it is not there, such a machine is nothing special. */
+    private static final class Masterful {
+        static final boolean KNOWN;
+        private static final Class<?> CONTROLLER, PORT;
+        private static final Method STRUCTURE, PARTS, FORM;
+
+        static {
+            Class<?> controller = null, port = null;
+            Method structure = null, parts = null, form = null;
+            try {
+                controller = Class.forName("io.ticticboom.mods.mm.controller.machine.register.MachineControllerBlockEntity");
+                port = Class.forName("io.ticticboom.mods.mm.port.IPortBlockEntity");
+                structure = controller.getMethod("getStructure");
+                parts = structure.getReturnType().getMethod("getPositions", Level.class, BlockPos.class);
+                form = controller.getMethod("setStructure", structure.getReturnType(), boolean.class);
+            } catch (ReflectiveOperationException | LinkageError other) {
+                LogUtils.getLogger().warn("This version of Masterful Machinery is not known, its machines will not be taken as a whole", other);
+            }
+            CONTROLLER = controller;
+            PORT = port;
+            STRUCTURE = structure;
+            PARTS = parts;
+            FORM = form;
+            KNOWN = form != null;
+        }
+
+        static boolean part(@Nullable BlockEntity tile) { return controller(tile) || PORT.isInstance(tile); }
+        /** Those of one block are made from it. */
+        private static boolean controller(@Nullable BlockEntity tile) { return tile != null && tile.getClass() == CONTROLLER; }
+
+        /** Null for anything else, and while it is not finished. It looks whether all of them are there. */
+        static @Nullable Collection<BlockPos> parts(BlockEntity tile) {
+            Object structure = structure(tile);
+            if (structure == null) return null;
+            try {
+                var parts = (List<?>) PARTS.invoke(structure, tile.getLevel(), tile.getBlockPos());
+                return parts.isEmpty() ? null : parts.stream().map(BlockPos.class::cast).toList();
+            } catch (ReflectiveOperationException unknown) {
+                return null;
+            }
+        }
+
+        private static @Nullable Object structure(@Nullable BlockEntity tile) {
+            try {
+                return controller(tile) ? STRUCTURE.invoke(tile) : null;
+            } catch (ReflectiveOperationException unknown) {
+                return null;
+            }
+        }
+
+        /** It takes the question for the deed, and its machines fall apart. If another structure fits as well, one of them would come back as that, and what it was at would be gone. */
+        static Runnable asking(ServerLevel level, BoundingBox box) {
+            var before = new HashMap<BlockEntity, Object>();
+            for (BlockPos pos : BlockPos.betweenClosed(AreaRules.min(box), AreaRules.max(box))) {
+                BlockEntity tile = level.getBlockEntity(pos);
+                Object structure = structure(tile);
+                if (structure != null) before.put(tile, structure);
+            }
+            return () -> before.forEach((tile, structure) -> {
+                try {
+                    if (!tile.isRemoved() && structure(tile) == null) FORM.invoke(tile, structure, false);
+                } catch (ReflectiveOperationException unknown) {
+                    // Then it has to find itself again.
+                }
+            });
         }
     }
 }

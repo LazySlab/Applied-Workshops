@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
+import java.util.stream.LongStream;
 import mekanism.api.Action;
 import mekanism.api.RelativeSide;
 import mekanism.api.Upgrade;
@@ -32,6 +33,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.LongArrayTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -340,6 +342,8 @@ abstract class RealSite {
         if (Objects.equals(want, got)) return;
         // Between waking up and its first tick, an ME node keeps its owner to itself.
         if (got == null && want instanceof CompoundTag node && node.getAllKeys().equals(Set.of("p"))) return;
+        // The hatches that Masterful Machinery has lit, in no order.
+        if (path.endsWith("/litPorts") && want instanceof LongArrayTag a && got instanceof LongArrayTag b && Arrays.equals(LongStream.of(a.getAsLongArray()).sorted().toArray(), LongStream.of(b.getAsLongArray()).sorted().toArray())) return;
         if (want instanceof CompoundTag a && got instanceof CompoundTag b) {
             if (a.getString("id").equals("minecraft:air") && b.getString("id").equals("minecraft:air")) return; // One or none of it is the same.
             var keys = new HashSet<>(a.getAllKeys());

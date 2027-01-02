@@ -414,6 +414,29 @@ public class MishapTests {
         }).thenSucceed();
     }
 
+    /** A hopper inside that cannot get rid of something tries again every tick, and each time it asks for the core. Once nobody is there any more, that is no reason to stay. */
+    @GameTest(template = "empty", timeoutTicks = 1200)
+    public static void aFullHopperLetsTheCoreSleep(GameTestHelper h) {
+        var r = new Rig(h);
+        BlockPos at = far(), hopper = h.absolutePos(new BlockPos(8, 2, 9));
+        var chunk = new ChunkPos(at);
+        r.level.setChunkForced(chunk.x, chunk.z, true);
+        var core = r.relocate(at, r.owner, new ItemStack(AppliedWorkshops.CORE.get()));
+        core.room().upgrades.set(2, AEItems.SPATIAL_128_CELL_COMPONENT.stack());
+        var shop = core.room().workshops.get(0);
+        r.level.setBlockAndUpdate(hopper, Blocks.HOPPER.defaultBlockState());
+        ((Container) r.level.getBlockEntity(hopper)).setItem(0, new ItemStack(Items.DIAMOND, 5));
+        h.startSequence().thenWaitUntil(() -> h.assertTrue(r.level.shouldTickBlocksAt(chunk.toLong()), "Core not there")).thenIdle(20).thenExecute(() -> {
+            r.owner.setPos(at.getX() + 0.5, at.getY(), at.getZ() - 1.5);
+            r.ok(AreaMover.store(core, shop, new Selection(r.level.dimension(), new BoundingBox(hopper), hopper), r.owner));
+            MarkTests.out(h, shop, Direction.DOWN, shop.machines.get(0).pos);
+        }).thenIdle(40).thenExecute(() -> {
+            h.assertTrue(((Container) r.storage.getBlockEntity(shop.machines.get(0).pos)).countItem(Items.DIAMOND) == 5, "There is no network that could have taken them");
+            r.level.setChunkForced(chunk.x, chunk.z, false);
+            r.owner.setPos(r.top.getX(), r.top.getY(), r.top.getZ());
+        }).thenWaitUntil(() -> h.assertTrue(!r.level.isLoaded(at) && core.isRemoved() && !r.storage.isLoaded(shop.machines.get(0).pos), "Still loaded")).thenSucceed();
+    }
+
     /** Servers often put the middle of the world border at their spawn, and the rooms used to have the border of the overworld. */
     @GameTest(template = "empty")
     public static void borderAroundAnotherPlace(GameTestHelper h) {
@@ -425,7 +448,7 @@ public class MishapTests {
         core.room().upgrades.set(2, AEItems.SPATIAL_128_CELL_COMPONENT.stack());
         var shop = core.room().workshops.get(0);
         r.owner.setPos(top.getX() + 0.5, top.getY(), top.getZ() - 1.5);
-        h.startSequence().thenWaitUntil(() -> h.assertTrue(r.level.shouldTickBlocksAt(chunk.toLong()), "Core not there")).thenIdle(20).thenExecute(() -> {
+        h.startSequence().thenWaitUntil(() -> h.assertTrue(r.level.shouldTickBlocksAt(chunk.toLong()) && Awake.running(r.level, BoundingBox.fromCorners(top, at)), "Core not there")).thenIdle(20).thenExecute(() -> {
             var border = r.level.getWorldBorder();
             double x = border.getCenterX(), z = border.getCenterZ(), size = border.getSize();
             try {

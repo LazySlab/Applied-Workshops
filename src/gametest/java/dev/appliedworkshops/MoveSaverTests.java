@@ -21,6 +21,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -287,7 +289,7 @@ public class MoveSaverTests {
         rig.level.setBlockAndUpdate(chest, Blocks.BARREL.defaultBlockState());
         box(rig.level, chest).setItem(0, new ItemStack(Items.DIAMOND, 64));
         players.add(user);
-        h.startSequence().thenWaitUntil(() -> await(h, rig.level.areEntitiesLoaded(ChunkPos.asLong(far)), "Too far away")).thenIdle(60).thenExecute(() -> {
+        h.startSequence().thenWaitUntil(() -> await(h, rig.level.areEntitiesLoaded(ChunkPos.asLong(far)), "Too far away")).thenIdle(60).thenWaitUntil(() -> calm(h)).thenExecute(() -> {
             rig.level.getServer().saveEverything(true, true, true);
             h.assertTrue(lying(rig, far) == 0 && tile(chunk(rig.level, chest), chest).toString().contains("minecraft:diamond"), "Not the state to start from");
             user.getInventory().setItem(10, box(rig.level, chest).removeItem(0, 64));
@@ -301,6 +303,44 @@ public class MoveSaverTests {
             rig.level.setChunkForced(far.getX() >> 4, far.getZ() >> 4, false);
             h.assertTrue(!tile(chunk(rig.level, chest), chest).toString().contains("minecraft:diamond"), "On disk the diamonds are in the chest as well");
             h.assertTrue(lying(rig, far) == 1, "On disk nothing lies where he threw it");
+        }).thenSucceed();
+    }
+
+    /** The disk may take its time between the chests and the bags. What he takes out of a chest meanwhile is in his bag, and must not be in the chest as well. */
+    @GameTest(template = "empty", timeoutTicks = 1500, batch = "saver meanwhile")
+    public static void whatHeTakesMeanwhile(GameTestHelper h) {
+        var rig = new Rig(h);
+        List<ServerPlayer> players = ObfuscationReflectionHelper.getPrivateValue(PlayerList.class, rig.level.getServer().getPlayerList(), "players");
+        var user = rig.online("user");
+        rig.place(rig.top.offset(4, -1, 0), user);
+        user.setPos(rig.top.getCenter());
+        BlockPos chest = rig.top.offset(16, 0, 0);
+        rig.level.setBlockAndUpdate(chest, Blocks.BARREL.defaultBlockState());
+        box(rig.level, chest).setItem(0, new ItemStack(Items.DIAMOND, 64));
+        players.add(user);
+        var disk = new CountDownLatch(1);
+        MoveSaver saver = ObfuscationReflectionHelper.getPrivateValue(MoveSaver.class, null, "running");
+        BooleanSupplier busy = () -> ObfuscationReflectionHelper.<Boolean, MoveSaver>getPrivateValue(MoveSaver.class, saver, "busy");
+        h.startSequence().thenIdle(60).thenWaitUntil(() -> {
+            calm(h);
+            await(h, !busy.getAsBoolean() && ObfuscationReflectionHelper.<List<?>, MoveSaver>getPrivateValue(MoveSaver.class, saver, "waiting").isEmpty(), "It is still about the core");
+        }).thenExecute(() -> {
+            rig.level.getServer().saveEverything(true, true, true);
+            h.assertTrue(tile(chunk(rig.level, chest), chest).toString().contains("minecraft:diamond"), "Not the state to start from");
+            IOUtilities.withIOWorker(() -> {
+                try {
+                    disk.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException stopped) {
+                    throw new IllegalStateException(stopped);
+                }
+            });
+            MoveSaver.filled(rig.storage, user, Set.of());
+        }).thenWaitUntil(() -> await(h, busy.getAsBoolean(), "Nobody saves anything")).thenExecute(() -> {
+            user.getInventory().setItem(10, box(rig.level, chest).removeItem(0, 64));
+            disk.countDown();
+        }).thenWaitUntil(() -> await(h, bag(h, user).toString().contains("minecraft:diamond"), "His bag has not been saved")).thenExecute(() -> {
+            players.remove(user);
+            h.assertTrue(!tile(chunk(rig.level, chest), chest).toString().contains("minecraft:diamond"), "On disk the diamonds are in the chest as well");
         }).thenSucceed();
     }
 
@@ -320,7 +360,7 @@ public class MoveSaverTests {
         stranger.setPos(user.position().add(500, 0, 0));
         var all = List.of(user, friend, stranger);
         players.addAll(all);
-        h.startSequence().thenIdle(60).thenExecute(() -> {
+        h.startSequence().thenIdle(60).thenWaitUntil(() -> calm(h)).thenExecute(() -> {
             user.getInventory().setItem(10, new ItemStack(Items.DIAMOND, 64));
             rig.level.getServer().saveEverything(true, true, true);
             friend.getInventory().setItem(10, user.getInventory().removeItemNoUpdate(10));
@@ -835,6 +875,11 @@ public class MoveSaverTests {
     }
 
     private static void gone(GameTestHelper h, @Nullable Path record) { await(h, record != null && !Files.exists(record), "Still on record"); }
+    /** Every five minutes vanilla saves all bags at once, and the chests only within the next ten seconds. Whoever tells from a bag that we have saved must not run into that. */
+    private static void calm(GameTestHelper h) {
+        var level = h.getLevel();
+        h.assertTrue(6000 - level.getServer().getTickCount() % 6000 > 500, "Vanilla is about to save");
+    }
     /** Test servers do not wait between ticks, but the disk needs its time. */
     static void await(GameTestHelper h, boolean done, String what) {
         if (!done) LockSupport.parkNanos(2_000_000);

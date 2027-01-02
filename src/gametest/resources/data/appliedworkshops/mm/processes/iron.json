@@ -1,0 +1,13 @@
+{
+  "structureId": "appliedworkshops:kiln",
+  "ticks": 20,
+  "inputs": [
+    { "type": "mm:input/consume", "ingredient": { "type": "mm:item", "item": "minecraft:raw_iron", "count": 1 } },
+    { "type": "mm:input/consume", "ingredient": { "type": "mm:fluid", "fluid": "minecraft:water", "amount": 100 } },
+    { "type": "mm:input/consume", "per_tick": true, "ingredient": { "type": "mm:energy", "amount": 20 } }
+  ],
+  "outputs": [
+    { "type": "mm:output/simple", "ingredient": { "type": "mm:item", "item": "minecraft:iron_ingot", "count": 2 } },
+    { "type": "mm:output/simple", "ingredient": { "type": "mm:fluid", "fluid": "minecraft:lava", "amount": 50 } }
+  ]
+}

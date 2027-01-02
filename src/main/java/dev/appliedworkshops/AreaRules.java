@@ -66,13 +66,19 @@ final class AreaRules {
             /** Of networks and structures. Such a hatch or controller may well be where a machine is fed. */
             PARTS = words("controller|drive|feeder|grid|hatch|interface|logistical|qio|relay");
     /** Remembered, because an installation asks about its blocks and their neighbours every few seconds. */
-    private static final Function<Block, Boolean> CARRIERS = Util.memoize(block -> CARRIES.matcher(name(block.defaultBlockState())).find()),
-            CONTAINERS = Util.memoize(block -> STORES.matcher(name(block.defaultBlockState())).find()),
-            STANDS = Util.memoize(block -> SHOWS.matcher(name(block.defaultBlockState())).find());
+    private static final Function<Block, Boolean> CARRIERS = Util.memoize(named(CARRIES)), CONTAINERS = Util.memoize(named(STORES)), STANDS = Util.memoize(named(SHOWS));
     /** On an ME network nearly everything is infrastructure, so there the few machines are named instead. */
     private static final Pattern NETWORK_MACHINE = Pattern.compile("(inscriber|assembler|charger|cutter|fixer|caner|reaction_chamber)$");
 
     private AreaRules() {}
+
+    /** With Masterful Machinery, the names are up to the pack. A tank there is where a machine takes something in. */
+    private static Function<Block, Boolean> named(Pattern kind) {
+        return block -> {
+            String name = name(block.defaultBlockState());
+            return !name.startsWith(Ties.MASTERFUL) && kind.matcher(name).find();
+        };
+    }
 
     private static Pattern words(String any) { return Pattern.compile("(^|[_:])(" + any + ")(e?s)?([_:]|$)"); }
 
@@ -176,7 +182,8 @@ final class AreaRules {
         if (data == null) return message("unreadable", name);
         if (tile instanceof BeehiveBlockEntity hive && !simulated(hive)) return message("bees_lost", name);
         if (Ties.parted(data)) return message("drawers_left", name);
-        if (!relative(state) && points(data, box)) return message("remembers", name);
+        if (Ties.promised(data)) return message("order_running", name);
+        if (!relative(state, data) && points(data, box)) return message("remembers", name);
         return MachinePolicy.guarded(level, pos, state, tile, data, player);
     }
 
@@ -218,9 +225,9 @@ final class AreaRules {
      * Hives look up the places their bees remember again and again, or never. The others count from a corner of the
      * structure, or know no places at all, though the amount in a pipe can look like one.
      */
-    private static boolean relative(BlockState state) {
+    private static boolean relative(BlockState state, CompoundTag data) {
         var id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-        return Set.of("productivebees", "immersiveengineering").contains(id.getNamespace()) || Blueprint.shifts(id.toString()) || Ties.covers(state);
+        return Set.of("productivebees", "immersiveengineering").contains(id.getNamespace()) || Blueprint.shifts(id.toString()) || Ties.covers(state, data);
     }
 
     /** Whether saved data names a place in this box. Once moved, the block would keep looking for it back here. */

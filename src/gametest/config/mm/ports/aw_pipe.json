@@ -1,0 +1,1 @@
+{ "id": "aw_pipe", "controllerIds": "mm:aw_still", "name": "Still Pipe", "type": "mm:mekanism/gas", "config": { "capacity": 10000 } }

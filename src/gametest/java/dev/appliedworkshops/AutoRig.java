@@ -121,6 +121,7 @@ final class AutoRig {
         for (var chunk : new Machine(UUID.randomUUID(), corner, Direction.NORTH, ItemStack.EMPTY, area(size, BlockPos.ZERO)).chunks()) {
             r.storage.getChunk(chunk.x, chunk.z);
             MachineSites.ticket(r.storage, r.room, chunk, true);
+            Tidy.afterwards(() -> MachineSites.ticket(r.storage, r.room, chunk, false));
         }
         return corner;
     }

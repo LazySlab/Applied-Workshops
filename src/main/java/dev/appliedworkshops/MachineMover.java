@@ -350,8 +350,7 @@ public final class MachineMover {
                     || !owns(from, src, original) || from.getBlockState(src) != state
                     || !owns(to, dst, shell) || to.getBlockState(dst) != placed) return message("changed");
             var set = Blueprint.capture(from, src, new Vec3i(1, 1, 1));
-            CompoundTag data = set.tiles.getOrDefault(BlockPos.ZERO, new CompoundTag());
-            BlockEntity restored = BlockEntity.loadStatic(dst, placed, data.copy());
+            BlockEntity restored = BlockEntity.loadStatic(dst, placed, set.tile(dst));
             if (restored == null || restored.getType() != original.getType()) return logged(message("not_moved"), room, from, src);
             if (!owns(from, src, original) || !owns(to, dst, shell)) return message("changed");
             try (var step = MoveJournal.begin(from.getServer(), new MoveJournal.Move(room, group, machine,
@@ -374,10 +373,10 @@ public final class MachineMover {
                     step.done();
                     return null;
                 }
-                if (restoreSource(from, src, state, original, data)) return logged(message("not_moved"), room, to, dst);
+                if (restoreSource(from, src, state, original, set.tile(src))) return logged(message("not_moved"), room, to, dst);
                 if (owns(to, dst, shell)) {
                     try {
-                        restored = BlockEntity.loadStatic(dst, placed, data.copy());
+                        restored = BlockEntity.loadStatic(dst, placed, set.tile(dst));
                         place(to, dst, placed, restored);
                     } catch (RuntimeException | LinkageError ex) {
                         LOG.warn("Could not finish interrupted move at {}", dst, ex);
@@ -484,7 +483,7 @@ public final class MachineMover {
             if (level.isEmptyBlock(pos)) {
                 if (!level.setBlock(pos, state, QUIET | Block.UPDATE_CLIENTS) || level.getBlockState(pos) != state) return false;
             } else if (!bare(level, pos, state)) return false;
-            again = BlockEntity.loadStatic(pos, state, data.copy());
+            again = BlockEntity.loadStatic(pos, state, data);
             place(level, pos, state, again);
         } catch (RuntimeException ex) {
             LOG.warn("Could not restore original machine at {}", pos, ex);

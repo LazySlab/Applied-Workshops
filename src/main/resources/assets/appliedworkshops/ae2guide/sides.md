@@ -37,6 +37,13 @@ Some machines, such as Mekanism's, have side settings in their own GUI. New mach
 
 [Supplies](supplies.md) don't use the settings on this tab. They have a "Side" setting of their own.
 
+<a name="advanced"></a>
+## Sides From a Pattern
+
+Advanced Processing Patterns from Advanced AE say which side an ingredient goes in on. The core tries that side first. It's north, south, east, west, up or down in the world, no matter which way the machine faces. If the machine doesn't accept the ingredient there, or the pattern doesn't name a side, the settings on this tab are used.
+
+A set only uses the sides that are marked **I**.
+
 ## When to Change a Side
 
 * **Ingredients never go in**, and the GUI shows "Waiting to insert": find out which side the machine accepts this item from, and set that side to **I**.

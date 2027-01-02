@@ -4,12 +4,13 @@ plugins {
 }
 
 group = 'dev.appliedworkshops'
-version = '1.1.1'
+version = '1.1.2'
 base { archivesName = 'appliedworkshops-1.20.1' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 
 def localMods = file(providers.gradleProperty('modsDir').getOrElse('local-mods'))
 def extraMods = file(providers.gradleProperty('extraModsDir').getOrElse(localMods.absolutePath))
+def moreMods = file(providers.gradleProperty('moreModsDir').getOrElse('local-mods'))
 // One jar per mod by the start of its file name, so the same build also runs against another pack's versions.
 // They have to come from a repository: only modules are given the names of the development environment, never plain files.
 def jars = { File dir, String... prefixes ->
@@ -20,6 +21,8 @@ def jars = { File dir, String... prefixes ->
         "${dir == localMods ? 'mods' : 'extra-mods'}:${found[0].name - '.jar'}:local"
     }
 }
+// Only for the tests, and only if it is there: packs make their own machines with it, and ours are in src/gametest/config.
+def masterful = (moreMods.listFiles() ?: new File[0]).find { it.name ==~ /MasterfulMachinery-.*\.jar/ }
 // The same for one that a mod brings along inside. The game finds it there by itself.
 def insideMods = layout.buildDirectory.dir('inside-mods').get().asFile
 def inside = { File dir, String outer, String inner ->
@@ -39,7 +42,7 @@ if (testing) {
     // expose integration fixtures to the classloader in the AE2-only server profile.
     sourceSets.main.java.srcDir 'src/gametest/java'
     if (minimal) {
-        def baseTests = ['AssetTests.java', 'PlacementTests.java', 'CoreActionsTests.java', 'SupplyTests.java', 'NetworkPowerTests.java', 'PickupTests.java', 'RowsTests.java', 'CardTests.java', 'OrderTests.java', 'AccessTests.java', 'AutoRig.java', 'Cpu.java']
+        def baseTests = ['AssetTests.java', 'PlacementTests.java', 'CoreActionsTests.java', 'SupplyTests.java', 'NetworkPowerTests.java', 'PickupTests.java', 'RowsTests.java', 'CardTests.java', 'OrderTests.java', 'AccessTests.java', 'AutoRig.java', 'Cpu.java', 'Tidy.java']
         sourceSets.main.java.exclude { file ->
             !file.directory && file.file.toPath().startsWith(project.file('src/gametest/java').toPath()) && !baseTests.contains(file.name)
         }
@@ -119,16 +122,18 @@ legacyForge {
             type = 'gameTestServer'
             gameDirectory = testDir
             systemProperty 'aw.testChannels', channelTest
+            // -Plane=2/4 is the second of four servers that share the tests, each in a copy of its own.
+            systemProperty 'aw.lane', providers.gradleProperty('lane').getOrElse('')
             systemProperty 'forge.enabledGameTestNamespaces', 'appliedworkshops'
-            // Every test has a player of its own, and the game keeps the advancements of all of them.
-            jvmArguments.addAll('-Xmx6g', '-XX:ActiveProcessorCount=5')
+            // A quarter of this is in use, however many tests there are, as long as Tidy gets everything that they leave behind.
+            jvmArguments.addAll('-Xmx4g', '-XX:ActiveProcessorCount=5')
         }
     }
     mods { appliedworkshops { sourceSet sourceSets.main } }
 }
 repositories {
     mavenCentral()
-    [mods: localMods, 'extra-mods': extraMods, 'inside-mods': insideMods].each { name, dir ->
+    [mods: localMods, 'extra-mods': extraMods, 'more-mods': moreMods, 'inside-mods': insideMods].each { name, dir ->
         exclusiveContent {
             forRepository {
                 ivy {
@@ -146,7 +151,7 @@ obfuscation { createRemappingConfiguration(configurations.localRuntime) }
 def baseJars = jars(localMods, 'appliedenergistics2-', 'guideme-')
 def addons = jars(localMods, 'Mekanism-', 'Applied-Mekanistics-', 'AppliedFlux-', 'Glodium-')
 def integrationMods = jars(extraMods, 'industrial-foregoing-1', 'titanium-', 'ironfurnaces-', 'ExtendedAE-', 'Jade-',
-        'industrial-foregoing-souls-', 'EnderIO-', 'ImmersiveEngineering-', 'productivebees-', 'MysticalAgriculture-', 'ftb-teams-', 'time-in-a-bottle-')
+        'industrial-foregoing-souls-', 'EnderIO-', 'ImmersiveEngineering-', 'productivebees-', 'MysticalAgriculture-', 'ftb-teams-', 'time-in-a-bottle-', 'AdvancedAE-')
 def jei = jars(extraMods, 'jei-', 'mezz_config-')
 def extras = providers.gradleProperty('extras').isPresent()
 dependencies {
@@ -158,11 +163,12 @@ dependencies {
     if (testing && !minimal) jars(extraMods, 'Powah-', 'XyCraft Core-', 'XyCraft Machines-', 'FluxNetworks-', 'ftb-library-').each { modCompileOnly it } // To look at what they count.
     if (!minimal) {
         addons.each { modLocalRuntime it }
-        if (extras) jei.each { modLocalRuntime it } // Nothing a test server would use.
+        if (extras || testing && masterful) jei.each { modLocalRuntime it } // Nothing a test server would use, but one of them asks for it.
+        if (testing && masterful) modLocalRuntime "more-mods:${masterful.name - '.jar'}:local"
         if (testing || extras) {
             integrationMods.each { modLocalRuntime it }
             // Machines that "install another one" only knows by their saved fields, whole structures, and drawers.
-            jars(extraMods, 'athena-', 'AdvancedAE-', 'geckolib-', 'functionalstorage-', 'Cucumber-', 'HostileNeuralNetworks-', 'Placebo-', 'ActuallySubtractions-',
+            jars(extraMods, 'athena-', 'geckolib-', 'functionalstorage-', 'Cucumber-', 'HostileNeuralNetworks-', 'Placebo-', 'ActuallySubtractions-',
                     'IntegratedDynamics-', 'CyclopsCore-', 'CommonCapabilities-', 'architectury-', 'occultism-', 'curios-', 'modonomicon-', 'SmartBrainLib-',
                     'XyCraft Core-', 'XyCraft Machines-', 'XyCraft World-', 'XyCraft Override-', 'FluxNetworks-', 'mekmm-', 'Powah-', 'cloth-config-', 'ftb-library-',
                     'refinedstorage-') // Only because Cyclops' bundled test classes mention it.
@@ -191,6 +197,7 @@ legacyForge.runs.configureEach { run ->
         doFirst {
             def dir = run.gameDirectory.get().asFile
             dir.mkdirs()
+            if (testing) copy { from 'src/gametest/config'; into new File(dir, 'config') }
             new File(dir, 'server.properties').text = '''level-type=minecraft:flat
 generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}
 generate-structures=false

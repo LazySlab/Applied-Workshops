@@ -150,8 +150,7 @@ final class MoveSaver {
                 done(moves);
                 return;
             }
-            var since = loose();
-            if (!since.isEmpty()) saveWorld(since);
+            saveWorld(loose()); // Meanwhile somebody may have taken something out of a chest, and his bag is saved now.
             saveIndex(server);
             IOUtilities.withIOWorker(() -> {
                 Set<Long> known = known();

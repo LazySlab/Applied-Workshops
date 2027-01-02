@@ -7,6 +7,7 @@ import appeng.core.definitions.AEBlocks;
 import appeng.core.definitions.AEItems;
 import cy.jdkdigital.productivebees.setup.BeeReloadListener;
 import cy.jdkdigital.productivelib.common.block.entity.UpgradeableBlockEntity;
+import java.util.HashSet;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
@@ -220,16 +221,17 @@ public final class FuzzyTests {
         rig.w.cards.set(Workshop.FUZZY, AEItems.FUZZY_CARD.stack());
         for (int i = 0; i < 3; i++) rig.upload("mekanism:enrichment_chamber", tile -> {});
         any(rig, 0, comb(h, COMB, "nobody"));
-        int[] asked = {0, 0, 0};
+        // All that any of them was ever asked about. Each forgets what it was told now and then, and the others may ask in that very tick.
+        var seen = new HashSet<List<Object>>();
+        int[] most = {0};
         h.startSequence().thenWaitUntil(rig::online).thenExecute(() -> {
             for (int i = 0; i < 400; i++) rig.stock(comb(h, COMB, "nobody_" + i), 1);
             h.onEachTick(() -> {
-                int now = rig.w.machines.stream().mapToInt(machine -> machine.entrances.size()).sum(), more = Math.max(0, now - asked[0]);
-                asked[0] = now;
-                asked[1] = Math.max(asked[1], more);
-                asked[2] += more;
+                int before = seen.size();
+                for (var machine : rig.w.machines) for (var key : machine.entrances.keySet()) seen.add(List.of(machine.id, key));
+                most[0] = Math.max(most[0], seen.size() - before);
             });
-        }).thenWaitUntil(() -> h.assertTrue(asked[2] >= 1000, "Only " + asked[2] + " questions yet")).thenExecute(() -> h.assertTrue(asked[1] < 400, asked[1] + " questions in a single tick")).thenSucceed();
+        }).thenWaitUntil(() -> h.assertTrue(seen.size() >= 1000, "Only " + seen.size() + " questions yet")).thenExecute(() -> h.assertTrue(most[0] < 400, most[0] + " questions in a single tick")).thenSucceed();
     }
 
     /** A centrifuge would take those into the slots for its products, whoever brings them, and be full before long. */

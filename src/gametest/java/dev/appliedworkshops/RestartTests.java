@@ -103,6 +103,7 @@ public final class RestartTests {
                     goneOn();
                     core.room().workshops.get(0).machines.get(0).pending.set(0, pending);
                     core.room().workshops.get(0).remainders.set(0, back);
+                    order.moveOn();
                     h.assertTrue(core.receiveEnergy(energy - core.room().energy, false) > 0, "Core refused more test energy");
                     checkStored(h, home, owner);
                     home.getChunkSource().save(true);
@@ -121,6 +122,7 @@ public final class RestartTests {
             h.assertTrue(prior.size() == 4 && !prior.get(0).equals(jvm), "Verify must run in a new JVM");
             // Only load the home chunk. The cores must reacquire their own storage tickets.
             var order = new RestartOrder(h, CORE.south(4));
+            if (crash) order.goneOn();
             var sequence = h.startSequence().thenWaitUntil(() -> awaitActivation(h, home, prior.get(1)))
                     .thenExecute(() -> {
                         h.assertTrue(checkStored(h, home, owner).equals(prior.get(1)), "Stored identities or site changed");

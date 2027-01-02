@@ -101,7 +101,7 @@ public final class Routing {
         var sums = new LinkedHashMap<AEKey, Long>();
         for (var stack : batch) sums.merge(stack.what(), stack.amount(), Long::sum);
         var needs = sums.entrySet().stream().map(sum -> new GenericStack(sum.getKey(), sum.getValue())).toList();
-        var order = new Order(level, w, pattern.getDefinition(), needs, w.blocking ? blockingKeys(core, w, batch) : Set.of(), core.network().source(), level.getGameTime());
+        var order = new Order(level, w, pattern.getDefinition(), needs, Advanced.sides(pattern), w.blocking ? blockingKeys(core, w, batch) : Set.of(), core.network().source(), level.getGameTime());
         int size = w.machines.size();
         int start = Math.floorMod(w.cursor, size);
         for (int offset = 0; offset < size; offset++) {
@@ -111,13 +111,13 @@ public final class Routing {
             var part = order.taker(machine);
             if (part == null) continue;
             var press = PressRouting.split(level, w, machine);
-            int[] targets = press == null ? null : press.plan(machine, batch);
+            int[] targets = press == null ? null : press.plan(machine, batch, order.sides);
             if (press != null && targets == null) continue;
             // Commit before the first external write. Once accepted, even an unexpected partial fit
             // belongs to this machine; never let the CPU retry the same batch on a second provider.
             w.cursor = (index + 1) % size;
             if (machine.area == null || part != machine.whole) w.turns.taken(part, order.pattern);
-            part.pending.addAll(batch);
+            part.queue(batch, order.sides);
             machine.pressTargets = targets;
             core.dirty();
             deliver(core, level, w, part, order::mayUse, order.source);
@@ -128,8 +128,8 @@ public final class Routing {
         return false;
     }
 
-    /** One batch that looks for a machine. */
-    private record Order(ServerLevel level, Workshop w, AEItemKey pattern, List<GenericStack> needs, Set<AEKey> blocked, IActionSource source, long now) {
+    /** One batch that looks for a machine. Some patterns name sides for what they need, but seldom for all of it. */
+    private record Order(ServerLevel level, Workshop w, AEItemKey pattern, List<GenericStack> needs, Map<AEKey, Direction> sides, Set<AEKey> blocked, IActionSource source, long now) {
         /** The one in here that takes it now, all of it for one that stands alone. Null if nobody does. */
         @Nullable Part taker(Machine machine) {
             if (machine.unset(level) || machine.paused(level)) return null;
@@ -148,7 +148,7 @@ public final class Routing {
                 return part;
             }
             if (best == Intake.Answer.YES || waits(machine, parts, answers) || !free(machine.whole)) return null;
-            if (needs.size() == 1) machine.whole.refuse(needs.get(0), now); // All of them have been asked already.
+            if (needs.size() == 1) refuse(machine.whole, needs.get(0)); // All of them have been asked already.
             else if (fits(machine.whole)) {
                 machine.round++;
                 return machine.whole;
@@ -189,7 +189,7 @@ public final class Routing {
             if (!seats(part)) return Intake.Answer.NO;
             var all = Intake.Answer.YES;
             for (var need : needs) {
-                var answer = Routing.takes(level, w, part, need.what());
+                var answer = Routing.takes(level, w, part, need.what(), sides.get(need.what()));
                 if (answer == Intake.Answer.NO) return answer;
                 if (answer == Intake.Answer.FULL) all = answer;
             }
@@ -219,12 +219,14 @@ public final class Routing {
         private boolean fits(Part part) {
             var refused = refusal(part);
             if (refused == null) part.refused = null;
-            else if (w.turns.suits(part, pattern)) part.refuse(refused, now); // Or else it is there for other things, and does not wait for this one.
+            else if (w.turns.suits(part, pattern)) refuse(part, refused); // Or else it is there for other things, and does not wait for this one.
             return refused == null;
         }
 
+        private void refuse(Part part, GenericStack stack) { part.refuse(stack, sides.get(stack.what()), now); }
+
         private @Nullable GenericStack refusal(Part part) {
-            return Routing.refusal(level, part, needs, needs.stream().map(need -> ways(level, w, part, need.what(), this::mayUse)).toList(), source);
+            return Routing.refusal(level, part, needs, needs.stream().map(need -> ways(level, w, part, need.what(), sides.get(need.what()), this::mayUse)).toList(), source);
         }
     }
 
@@ -260,20 +262,32 @@ public final class Routing {
         return FedSlots.stored(o, key) > 0 || o.extra() && Intake.takes(machine, o, key) == Intake.Answer.YES;
     }
 
-    static List<Opening> ways(ServerLevel level, Workshop w, Part part, AEKey key) { return ways(level, w, part, key, any -> true); }
+    /** Where any of the patterns here would send this. */
+    static List<Opening> ways(ServerLevel level, Workshop w, Part part, AEKey key) {
+        return Stream.concat(Stream.of((Direction) null), w.aims.getOrDefault(key, Set.of()).stream()).flatMap(side -> ways(level, w, part, key, side, any -> true).stream()).distinct().toList();
+    }
 
-    /** Where this may go in. What is for an installation as a whole goes to those that have nothing else in line, and that nobody wants to see empty. */
-    private static List<Opening> ways(ServerLevel level, Workshop w, Part part, AEKey key, Predicate<Part> open) {
+    /**
+     * Where this may go in. What is for an installation as a whole goes to those that have nothing else in line, and that nobody wants to see empty.
+     * The side that a pattern names comes before what the workshop is set to, as that is for all those that name none. But if this is nothing that
+     * ever gets in there, it goes where it would without. In an installation only the sides that the player lets it in by count.
+     */
+    private static List<Opening> ways(ServerLevel level, Workshop w, Part part, AEKey key, @Nullable Direction side, Predicate<Part> open) {
         int bit = inputBit(key.getType());
         var meant = meant(part.machine, key, false, false);
         boolean any = part.machine.area != null && part == part.machine.whole;
-        return part.openings.stream().filter(o -> (o.bits(w) & bit) != 0 && meant.test(o) && (!any || o.part != null && o.part.pending.isEmpty() && open.test(o.part))).toList();
+        Predicate<Opening> free = o -> meant.test(o) && (!any || o.part != null && o.part.pending.isEmpty() && open.test(o.part));
+        if (side != null) {
+            var named = part.openings.stream().filter(o -> o.side == side && (o.face >= 0 || (o.bits(w) & bit) != 0) && free.test(o) && Intake.takes(part.machine, o, key) != Intake.Answer.NO).toList();
+            if (!named.isEmpty()) return named;
+        }
+        return part.openings.stream().filter(o -> (o.bits(w) & bit) != 0 && free.test(o)).toList();
     }
 
     /** Whether it takes these, even if it has no room for more right now. Half of all mods call anything valid, so with something else in there that says nothing. */
-    private static Intake.Answer takes(ServerLevel level, Workshop w, Part part, AEKey key) {
+    private static Intake.Answer takes(ServerLevel level, Workshop w, Part part, AEKey key, @Nullable Direction side) {
         var answer = Intake.Answer.NO;
-        for (var o : ways(level, w, part, key)) {
+        for (var o : ways(level, w, part, key, side, any -> true)) {
             var next = Intake.takes(part.machine, o, key);
             if (next == Intake.Answer.YES && !(key instanceof AEItemKey item && !takes(part.machine, o, item))) return next;
             if (next != Intake.Answer.NO) answer = Intake.Answer.FULL;
@@ -302,7 +316,7 @@ public final class Routing {
     static Map<AEKey, Long> holds(ServerLevel level, Workshop w, Part part) {
         var held = new HashMap<AEKey, Long>();
         for (var o : part.openings) {
-            int bits = o.bits(w);
+            int bits = o.bits(w) | (o.face >= 0 && w.aimsAt(o.side) ? 21 : 0);
             if ((bits & 21) == 0) continue;
             for (var entry : o.strategies().entrySet()) {
                 if ((bits & inputBit(entry.getKey())) == 0) continue;
@@ -435,7 +449,7 @@ public final class Routing {
         }
         for (var it = part.pending.listIterator(); it.hasNext();) {
             var stack = it.next();
-            var ways = machine.inTurn(ways(level, w, part, stack.what(), open));
+            var ways = machine.inTurn(ways(level, w, part, stack.what(), part.sides.get(stack.what()), open));
             // One machine has begun this batch, so the rest is for that one, whatever the player has said since. Shared out, there would be a bit too little in each.
             if (ways.isEmpty() && part != machine.whole) ways = part.openings.stream().filter(o -> (o.offers & inputBit(stack.what().getType())) != 0 && part.admits(o, stack.what())).toList();
             long sent = send(core, machine, ways, stack, source);
@@ -444,6 +458,7 @@ public final class Routing {
             else it.set(new GenericStack(stack.what(), stack.amount() - sent));
             core.dirty();
         }
+        if (part.pending.isEmpty()) part.sides.clear();
     }
 
     public static void tick(CoreBlockEntity core) {
@@ -601,7 +616,7 @@ public final class Routing {
             if (!part.pending.isEmpty()) return part.pending.get(0).what();
             var stack = part.refused;
             if (stack == null || now >= part.refusedUntil) continue;
-            if (refusal(level, part, List.of(stack), List.of(ways(level, w, part, stack.what())), core.network().source()) != null) return stack.what();
+            if (refusal(level, part, List.of(stack), List.of(ways(level, w, part, stack.what(), part.refusedAt(), any -> true)), core.network().source()) != null) return stack.what();
             part.refused = null;
         }
         return null;

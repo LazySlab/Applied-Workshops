@@ -143,8 +143,8 @@ public final class Machine extends Boost {
     void goOnFrom(Machine then) {
         soulTime = then.soulTime;
         dismiss();
-        pending.addAll(then.pending);
-        then.lines.values().forEach(line -> line(line.at.subtract(then.pos)).pending.addAll(line.pending));
+        whole.inherit(then.whole);
+        then.lines.values().forEach(line -> line(line.at.subtract(then.pos)).inherit(line));
         pressTargets = then.pressTargets;
         pressLoans = then.pressLoans;
         fed.clear();
@@ -265,8 +265,8 @@ public final class Machine extends Boost {
             if (line.orphaned == 0) line.orphaned = time;
             var heir = (Object) maker(line.at) instanceof BlockPos maker ? lines.get(maker) : time - line.orphaned >= 200 ? whole : null;
             if (heir != null) {
-                heir.pending.addAll(line.pending);
-                line.pending.clear();
+                heir.inherit(line);
+                line.clear();
             }
             if (line.pending.isEmpty()) lines.remove(line.at);
         }
@@ -357,7 +357,7 @@ public final class Machine extends Boost {
     }
     /** Nothing does any more: somebody else has it now. */
     void dismiss() {
-        queues().forEach(part -> part.pending.clear());
+        queues().forEach(Part::clear);
         pressTargets = null;
     }
     /** Something went in, and here. */

@@ -3,11 +3,13 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.stream.Stream;
+import mekanism.common.config.MekanismConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.border.BorderChangeListener;
 import net.minecraft.world.level.border.WorldBorder;
@@ -16,20 +18,25 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.world.ForgeChunkManager;
 import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import org.jetbrains.annotations.Nullable;
 
 /** A room never shares its ticking chunks with another room. Each slot and its ports fit in one chunk. */
 final class MachineSites extends IOUtilities.Kept {
-    private static MachineSites read(CompoundTag tag) {
+    static MachineSites read(CompoundTag tag) {
         MachineSites sites = new MachineSites();
         sites.next = tag.getInt("Next");
         for (long chunk : tag.getLongArray("Empty")) sites.empty.add(new ChunkPos(chunk));
-        sites.nextPlot = tag.getInt("NextPlot");
-        for (long plot : tag.getLongArray("EmptyPlots")) sites.emptyPlots.add(new ChunkPos(plot));
+        int narrow = tag.getInt("NextPlot"); // So many were given out when they were only half as far apart. The next one is as far from those as from its own kind.
+        sites.nextPlot = tag.contains("NextWidePlot") ? tag.getInt("NextWidePlot") : narrow == 0 ? 0 : Mth.square((int) Math.sqrt(narrow - 1) / 2 + 1);
+        for (long plot : tag.getLongArray("EmptyPlots")) if (wide(new ChunkPos(plot))) sites.emptyPlots.add(new ChunkPos(plot));
         return sites;
     }
 
+    private static final boolean MEKANISM = ModList.get().isLoaded("mekanism");
+    /** In chunks: how far apart installations are, and where the first one is. */
+    private static final int PLOT = 8, FIRST = -10;
     private int next, nextPlot;
     private final LinkedHashSet<ChunkPos> empty = new LinkedHashSet<>(), emptyPlots = new LinkedHashSet<>();
 
@@ -76,7 +83,7 @@ final class MachineSites extends IOUtilities.Kept {
     @Override public CompoundTag save(CompoundTag tag) {
         tag.putInt("Next", next);
         tag.putLongArray("Empty", empty.stream().mapToLong(ChunkPos::toLong).toArray());
-        tag.putInt("NextPlot", nextPlot);
+        tag.putInt("NextWidePlot", nextPlot);
         tag.putLongArray("EmptyPlots", emptyPlots.stream().mapToLong(ChunkPos::toLong).toArray());
         return tag;
     }
@@ -137,25 +144,31 @@ final class MachineSites extends IOUtilities.Kept {
     }
 
     /**
-     * An installation gets four by four chunks of its own in the opposite quadrant. The largest one fills two by two,
-     * with one block to spare for the ports around it.
+     * An installation gets eight by eight chunks of its own in the opposite quadrant, where no straight line leads to a single
+     * machine. The largest one fills two by two, with one block to spare for the ports around it, so that a laser does not reach
+     * the next one. If the lasers of this server reach further, only every second plot is used, or every third.
      */
     static @Nullable BlockPos allocate(ServerLevel storage, Vec3i size) {
         var sites = get(storage);
+        int step = Mth.positiveCeilDiv(Area.MAX_EDGE + (MEKANISM ? Mek.range() : 0), 16 * PLOT);
         while (!sites.emptyPlots.isEmpty() || sites.nextPlot >= 0 && sites.nextPlot < Integer.MAX_VALUE) {
             ChunkPos plot = sites.emptyPlots.isEmpty() ? null : first(sites.emptyPlots);
             if (plot == null) {
                 ChunkPos at = shell(sites.nextPlot++);
-                plot = new ChunkPos(-4 - 4 * at.x, -4 - 4 * at.z);
+                plot = new ChunkPos(FIRST - PLOT * at.x, FIRST - PLOT * at.z);
             }
             sites.setDirty();
+            if ((FIRST - plot.x) / PLOT % step != 0 || (FIRST - plot.z) / PLOT % step != 0) continue;
             BlockPos corner = plot.getBlockAt(1, 64, 1);
             if (vacant(storage, BoundingBox.fromCorners(corner, corner.offset(size).offset(-1, -1, -1)))) return corner;
         }
         return null;
     }
 
-    /** The chunks that only one installation can grow into: half of the gap to the next one on every side. */
+    /** Older ones are four chunks apart, and stay where they are until they leave. That ground is not used again. */
+    private static boolean wide(ChunkPos plot) { return Math.floorMod(plot.x, 4) == Math.floorMod(FIRST, 4); }
+
+    /** The chunks that an installation can grow into. Around the older ones there are no more. */
     static Stream<ChunkPos> ground(BlockPos corner) {
         var at = new ChunkPos(corner);
         return ChunkPos.rangeClosed(new ChunkPos(at.x - 1, at.z - 1), new ChunkPos(at.x + 2, at.z + 2));
@@ -164,7 +177,7 @@ final class MachineSites extends IOUtilities.Kept {
     /** Lets the chunks go. Ground where anything is left never gets a new tenant. */
     static void release(ServerLevel storage, Room room, Machine set) {
         for (ChunkPos chunk : set.chunks()) ticket(storage, room, chunk, false);
-        if (!vacant(storage, set.box())) return;
+        if (!wide(new ChunkPos(set.pos)) || !vacant(storage, set.box())) return;
         var sites = get(storage);
         sites.emptyPlots.add(new ChunkPos(set.pos));
         sites.setDirty();
@@ -187,5 +200,9 @@ final class MachineSites extends IOUtilities.Kept {
             }
         }
         return null;
+    }
+
+    private static final class Mek {
+        static int range() { return MekanismConfig.general.laserRange.get(); }
     }
 }

@@ -1,0 +1,1 @@
+{ "id": "aw_crate", "controllerIds": "mm:aw_kiln", "name": "Kiln Crate", "type": "mm:item", "config": { "rows": 1, "columns": 3, "slotCapacity": 1000 } }

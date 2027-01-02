@@ -95,7 +95,7 @@ final class Blueprint {
     /** Block entities of chunks that have just been loaded. Forge wakes them up in the next tick, even those that are gone by then. */
     private static final List<Field> FRESH = Stream.of("freshBlockEntities", "pendingFreshBlockEntities").map(name -> ObfuscationReflectionHelper.findField(Level.class, name)).toList();
     private static final boolean MEKANISM = ModList.get().isLoaded("mekanism");
-    private static final Pattern SHIFTED = Pattern.compile("mekanism:(bounding_block|electric_pump|\\w+_transporter)|powah:energizing_rod\\w*"),
+    private static final Pattern SHIFTED = Pattern.compile("mekanism:(bounding_block|electric_pump|fluidic_plenisher|\\w+_transporter)|powah:energizing_rod\\w*"),
             /** These hold on to whatever gives them power, and ask the level itself for that. So on their own they would seem to fall wherever they are. */
             POWERED = Pattern.compile("powah:(energizing_rod|ender_gate)_\\w+");
 
@@ -541,6 +541,9 @@ final class Blueprint {
         }
     }
 
+    /** What a single block takes along to this place. */
+    CompoundTag tile(BlockPos pos) { return tiles(pos, EVERYWHERE).getOrDefault(pos, new CompoundTag()); }
+
     /** Ready to load at the new place. Always copies, because loading may eat the tag. */
     private Map<BlockPos, CompoundTag> tiles(BlockPos min, Predicate<ChunkPos> where) {
         Map<BlockPos, CompoundTag> found = new LinkedHashMap<>();
@@ -561,12 +564,15 @@ final class Blueprint {
      * Mekanism machines larger than one block fill the rest with stand-ins, and those know their machine by its place in
      * the world. Left alone, breaking one would later remove whatever is at the old place by then. Items on their way
      * through a transporter remember where they came from, and go back there if nobody takes them. A pump goes back to
-     * where it has found something before, however far that is. And each of Powah's rods charges one orb that it has picked.
+     * where it has found something before, however far that is, and a plenisher goes on where it has left off. And each of
+     * Powah's rods charges one orb that it has picked.
      */
     private static void shift(CompoundTag tag, BlockPos by) {
         if (!shifts(tag.getString("id"))) return;
         shift(tag, by, "main", "OrbPos");
-        tag.getList("recurringNodes", Tag.TAG_COMPOUND).replaceAll(node -> NbtUtils.writeBlockPos(NbtUtils.readBlockPos((CompoundTag) node).offset(by)));
+        for (String key : List.of("recurringNodes", "activeNodes", "usedNodes")) {
+            tag.getList(key, Tag.TAG_COMPOUND).replaceAll(node -> NbtUtils.writeBlockPos(NbtUtils.readBlockPos((CompoundTag) node).offset(by)));
+        }
         for (Tag item : tag.getList("Items", Tag.TAG_COMPOUND)) shift((CompoundTag) item, by, "originalLocation", "homeLocation");
     }
     private static void shift(CompoundTag tag, BlockPos by, String... places) {

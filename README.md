@@ -85,6 +85,7 @@ Most single-block machines can be stored. Whether one can also be used for autoc
 
 - Anyone can open a core, same as AE2's own blocks. If you'd rather they didn't, claim your base. Everyone on the same ME network can autocraft with it and swap patterns in the pattern access terminal.
 - The core takes processing patterns. Crafting patterns still belong next to a Molecular Assembler.
+- Advanced AE's Advanced Processing Patterns work too, and go in on the sides they name. They need a row of their own: add the 9-slot Advanced Pattern Provider first.
 
 ## Server settings
 

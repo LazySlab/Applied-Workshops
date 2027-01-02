@@ -48,9 +48,10 @@ final class AreaMover {
             if (!MachineRecovery.retry(rooms, core, room)) return message("on_hold");
             int free = room.capacity() - room.used();
             if (verdict.bays() > free) return free > 0 ? message("bays_short", verdict.bays(), free) : message("bays_full");
-            if (!MachinePolicy.permitted(from, player, blocks(from, box).map(pos -> new BlockEvent.BreakEvent(from, pos, from.getBlockState(pos), player)))) {
-                return message("area_protected");
-            }
+            Runnable asked = Structures.asking(from, box);
+            boolean permitted = MachinePolicy.permitted(from, player, blocks(from, box).map(pos -> new BlockEvent.BreakEvent(from, pos, from.getBlockState(pos), player)));
+            asked.run();
+            if (!permitted) return message("area_protected");
             OpenScreens.close(from, box);
             // Some mods take the question for the deed and change things, so everything has to hold once more.
             if (AreaRules.check(from, selection, player).reason() != null || !stillHere(core, room, w, player, true)) return message("changed");

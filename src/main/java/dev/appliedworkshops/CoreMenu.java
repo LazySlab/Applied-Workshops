@@ -577,6 +577,7 @@ public final class CoreMenu extends AbstractContainerMenu {
         // One server task: a terminal edit cannot interleave between picking up and placing the pattern.
         if (!getCarried().isEmpty() || r.slot == r.arg || group.patterns.get(r.slot).isEmpty()
                 || !unchanged(group, r.arg, seen)) return stale;
+        if (Workshop.lost(group.patterns.get(r.slot)) == null && (Object) CoreActions.misplaced(core, group, r.arg, group.patterns.get(r.slot)) instanceof Component wrong) return wrong;
         Component error = CoreActions.execute(player, core, "pattern", workshop, r.slot, 0, "");
         if (error != null) return error;
         return CoreActions.execute(player, core, "pattern", workshop, r.arg, 0, "");

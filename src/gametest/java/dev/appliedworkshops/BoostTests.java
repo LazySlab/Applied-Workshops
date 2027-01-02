@@ -489,7 +489,7 @@ public final class BoostTests {
     }
 
     /** It takes six, and all the others that belong to it take none. */
-    private static void one(AutoRig rig, Machine set, BlockPos worker, BlockPos... others) {
+    static void one(AutoRig rig, Machine set, BlockPos worker, BlockPos... others) {
         var r = rig.r;
         var h = rig.h;
         IntFunction<Component> four = place -> {

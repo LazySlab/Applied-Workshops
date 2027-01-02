@@ -2,6 +2,8 @@
 # Runs every required suite, or only the parts named on the command line. All worlds are throwaway ones under build/.
 # Gradle profiles share compile outputs, so each part works in its own copy of this checkout and they run side by side.
 #   AW_CPUS=72   pin the parts to CPUs, eight each, starting there    AW_SERIAL=1   one part at a time, all on the same eight
+#   AW_CPUS=8-11,20-23   just these, for all parts alike
+#   AW_LANES=4   so many servers share the tests of a channels part, on the same eight CPUs
 #   AW_LANG=en_us  language of the client's screenshots
 #   AW_MODS=dir  test against another pack's mods folder   AW_FORGE=1.20.1-47.4.10   and its Forge, once Gradle has it cached
 set -euo pipefail
@@ -10,6 +12,8 @@ cd "$root"
 all=(channels-1 channels-0 channels-2 server-minimal restart crash cut final client-minimal client-extras package)
 parts=("$@")
 (( $# )) || parts=("${all[@]}")
+lanes=${AW_LANES:-4}
+[[ $lanes =~ ^[1-9][0-9]?$ ]] || { printf 'AW_LANES is a number of servers, not %s\n' "$lanes" >&2; exit 2; }
 for part in "${parts[@]}"; do
     [[ " ${all[*]} " == *" $part "* ]] || { printf 'Unknown part %s. Parts: %s\n' "$part" "${all[*]}" >&2; exit 2; }
 done
@@ -50,7 +54,8 @@ step() {
         printf 'PASS %-15s %s\n' "$(basename "$log" .log)" "$(grep -E "$marker" "$log" | tail -1 | sed 's/^.*GameTestServer\]: //' | cut -c1-120)"
     else
         printf 'FAIL %s, see %s\n' "$(basename "$log" .log)" "$log"
-        grep -Ei 'failed at |error:|caused by:|exception in thread|failure message|^\* What|BUILD FAILED|IllegalState' "$log" | tail -12 | cut -c1-220 || :
+        grep LogTestReporter "$log" | sed 's/^.*LogTestReporter\]: //' | cut -c1-220 || :
+        grep -Ei 'error:|caused by:|exception in thread|failure message|^\* What|BUILD FAILED|IllegalState' "$log" | tail -12 | cut -c1-220 || :
         return 1
     fi
 }
@@ -65,17 +70,30 @@ copy() {
         --exclude /build/bench --exclude '/build/client*' ./ "$copies/$1/"
 }
 
+# One server would take a quarter of an hour for all tests. So several share them, each in a copy of its own, and it only counts if together they ran every single one.
+channels() {
+    local name=$1 lane pids=() failed=0 passed
+    for (( lane = 1; lane <= lanes; lane++ )); do
+        ( cd "$copies/$name.$lane" && step "$name.$lane" 'All [0-9]+ required tests passed' \
+            tools/gradle.sh -PgameTests -PtestChannels="${name#*-}" -Plane="$lane/$lanes" runGameTestServer && mods "$name.$lane" "build/gametest-${name#*-}" ) &
+        pids+=($!)
+    done
+    for lane in "${pids[@]}"; do wait "$lane" || failed=1; done
+    (( failed == 0 )) || return 1
+    passed=$(grep -ohE 'All [0-9]+ required tests passed' "$run/$name".*.log | awk '{ sum += $2 } END { print sum }')
+    [[ $passed == "$expected" ]] || { printf 'FAIL %s, %s tests passed, but there are %s\n' "$name" "$passed" "$expected"; return 1; }
+    printf 'PASS %-15s All %s required tests passed in %s servers\n' "$name" "$passed" "$lanes"
+}
+
 part() {
     local name=$1 cpus=$2
     if [[ $name == package ]]; then
         step package 'BUILD SUCCESSFUL' tools/gradle.sh build
         return
     fi
+    if [[ $name == channels-* ]]; then channels "$name"; return; fi
     cd "$copies/$name"
     case $name in
-        channels-*)
-            step "$name" "All $expected required tests passed" tools/gradle.sh -PgameTests -PtestChannels="${name#*-}" runGameTestServer
-            mods "$name" "build/gametest-${name#*-}" ;;
         server-minimal)
             step "$name" "All $minimal required tests passed" tools/gradle.sh -PgameTests -Pminimal runGameTestServer
             mods "$name" build/gametest-minimal ;;
@@ -96,11 +114,21 @@ part() {
 }
 
 # All of them test the same sources, even if those change while the first ones run.
-for name in "${parts[@]}"; do [[ $name == package ]] || copy "$name" || exit 1; done
+for name in "${parts[@]}"; do
+    case $name in
+        package) ;;
+        channels-*) for (( lane = 1; lane <= lanes; lane++ )); do copy "$name.$lane" || exit 1; done ;;
+        *) copy "$name" || exit 1 ;;
+    esac
+done
 pids=() index=0
 for name in "${parts[@]}"; do
     cpus=
-    [[ -z ${AW_CPUS:-} ]] || cpus=$(( AW_CPUS + index * 8 ))-$(( AW_CPUS + index * 8 + 7 ))
+    case ${AW_CPUS:-} in
+        '') ;;
+        *[-,]*) cpus=$AW_CPUS ;;
+        *) cpus=$(( AW_CPUS + index * 8 ))-$(( AW_CPUS + index * 8 + 7 )) ;;
+    esac
     [[ -n ${AW_SERIAL:-} ]] || index=$((index+1))
     part "$name" "$cpus" &
     pids+=($!)
@@ -126,7 +154,7 @@ for log in pathlib.Path(sys.argv[1]).glob('*.log'):
         assert not mods & extras, (log, mods & extras)
     else:
         assert extras <= mods, (log, extras - mods)
-        assert ('jei' in mods) == (log.stem == 'client-extras'), log
+        assert ('jei' in mods) == (log.stem == 'client-extras' or 'mm' in mods), log # That one cannot do without.
 jar = pathlib.Path('build/libs/appliedworkshops-1.20.1-' + sys.argv[2] + '.jar')
 with zipfile.ZipFile(jar) as z:
     names = set(z.namelist())

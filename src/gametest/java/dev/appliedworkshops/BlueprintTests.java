@@ -172,6 +172,7 @@ public class BlueprintTests {
     @GameTest(template = "empty", timeoutTicks = 6000)
     public static void productiveBees(GameTestHelper h) {
         var t = new Trip(h, RealSite.HIVE);
+        t.home.setDayTime(1000); // At night the bees stay inside.
         t.travel(t.hive()).thenExecute(() -> {
             var hive = Blueprint.capture(t.home, t.origin, t.size).tiles.get(new BlockPos(0, 1, 1));
             h.assertTrue(hive.toString().contains("productivebees:upgrade_simulator") && hive.getCompound("BeeList").getList("Inhabitants", Tag.TAG_COMPOUND).size() == 4,
@@ -254,8 +255,10 @@ public class BlueprintTests {
             // Out of reach of real rooms, and across a chunk corner on purpose.
             plot = new BlockPos(-20_000 - 256 * plots++ + 15, 100, -20_000 + 15);
             var ticket = new Room(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
-            ChunkPos.rangeClosed(new ChunkPos(plot), new ChunkPos(plot.offset(size)))
-                    .forEach(chunk -> MachineSites.ticket(rooms, ticket, chunk, true));
+            ChunkPos.rangeClosed(new ChunkPos(plot), new ChunkPos(plot.offset(size))).forEach(chunk -> {
+                MachineSites.ticket(rooms, ticket, chunk, true);
+                Tidy.afterwards(() -> MachineSites.ticket(rooms, ticket, chunk, false));
+            });
         }
 
         @Override ServerLevel level() { return away ? rooms : home; }

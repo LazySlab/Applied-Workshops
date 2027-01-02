@@ -24,11 +24,13 @@ import appeng.crafting.pattern.AEProcessingPattern;
 import com.google.common.math.LongMath;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.annotation.Nullable;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -175,11 +177,18 @@ public final class WorkshopNetwork implements IInWorldGridNodeHost, IActionHost,
         for (var w : room.workshops) {
             providers += w.providers;
             var views = rows.computeIfAbsent(w, ignored -> new ArrayList<>());
-            while (views.size() > w.providers) views.remove(views.size() - 1).destroy();
-            while (views.size() < w.providers) {
-                var row = new WorkshopPatternRow(core, w, views.size());
-                views.add(row);
-                attach(row.node, level);
+            for (boolean advanced : new boolean[] {false, true}) {
+                int rows = w.rows(advanced);
+                views.removeIf(row -> {
+                    if (row.advanced != advanced || row.number < rows) return false;
+                    row.destroy();
+                    return true;
+                });
+                for (int number = (int) views.stream().filter(row -> row.advanced == advanced).count(); number < rows; number++) {
+                    var row = new WorkshopPatternRow(core, w, advanced, number);
+                    views.add(row);
+                    attach(row.node, level);
+                }
             }
         }
         main.setIdlePowerUsage(providers);
@@ -321,8 +330,10 @@ public final class WorkshopNetwork implements IInWorldGridNodeHost, IActionHost,
     static @Nullable IPatternDetails decode(CoreBlockEntity core, ItemStack stack) {
         if (stack.isEmpty()) return null;
         var details = PatternDetailsHelper.decodePattern(stack, core.getLevel());
-        return details instanceof AEProcessingPattern ? details : null;
+        return details instanceof AEProcessingPattern || Advanced.is(details) ? details : null;
     }
+    /** Advanced AE's own patterns only go in the rows of its providers. Those of AE2 go in both, as they do in the world. */
+    static boolean fits(CoreBlockEntity core, ItemStack stack, boolean advanced) { return (Object) decode(core, stack) instanceof IPatternDetails details && (advanced || !Advanced.is(details)); }
 
     private void refresh(Room room) {
         routes.clear();
@@ -331,6 +342,7 @@ public final class WorkshopNetwork implements IInWorldGridNodeHost, IActionHost,
             var made = new HashSet<AEKey>();
             var known = new HashSet<AEItemKey>();
             var batches = new ArrayList<Map<AEKey, Long>>();
+            var aims = new HashMap<AEKey, Set<Direction>>();
             for (int i = 0; i < w.patterns.size(); i++) {
                 var pattern = decode(core, w.patterns.get(i));
                 if (pattern == null) continue;
@@ -339,6 +351,7 @@ public final class WorkshopNetwork implements IInWorldGridNodeHost, IActionHost,
                 for (var input : pattern.getInputs()) for (var stack : input.getPossibleInputs()) fed.add(stack.what());
                 for (var output : pattern.getOutputs()) made.add(output.what());
                 batches.add(batch(pattern));
+                Advanced.sides(pattern).forEach((key, side) -> { if (side != null) aims.computeIfAbsent(key, any -> EnumSet.noneOf(Direction.class)).add(side); });
                 if (i >= w.onlineRows * 9) continue;
                 var targets = routes.computeIfAbsent(pattern, ignored -> new ArrayList<>());
                 if (targets.isEmpty() || targets.get(targets.size() - 1) != w) targets.add(w);
@@ -346,6 +359,7 @@ public final class WorkshopNetwork implements IInWorldGridNodeHost, IActionHost,
             w.fed = fed;
             w.made = made;
             w.batches = batches;
+            w.aims = aims;
             w.turns.only(known);
         }
         var updated = List.copyOf(routes.keySet());

@@ -55,6 +55,7 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.client.model.data.ModelData;
 import net.minecraftforge.fml.ModList;
@@ -70,6 +71,8 @@ public final class CoreScreen extends AbstractContainerScreen<CoreMenu> {
     static final int EDGE = 0xff000000, LIGHT = 0xffffffff, BODY = 0xffc6c6c6, SHADE = 0xff555555, INSET = 0xff373737;
     static final int WELL = 0xffdbdbdb, SLOT = 0xff8b8b8b, DEEP = 0xff6f6f6f, FOCUS = 0xff606060, OVER = 0xffb7b7b7, OFF = 0xffa0a0a0;
     static final int TEXT = 0xff404040, MUTED = 0xff606060, SELECT = 0xfface9ff, PICKED = 0xff00d5ff, ERROR = 0xffce2401;
+    /** The slots in rows of Advanced AE, with a bit of the colour of its providers, and the line above them. */
+    private static final int TINT = 0xff9381a3, VIOLET = 0xff8a63c9;
     static final int GOOD = 0xff2c7a55, WARN = 0xffa3611a, GOOD_BAR = 0xff59c98d, WARN_BAR = 0xffe2a341;
     private static final Tab[] TABS = {Tab.PATTERNS, Tab.FACES, Tab.SUPPLIES};
     /** The height is that in the smallest window, and what has to stay free above and below in any other. */
@@ -197,6 +200,10 @@ public final class CoreScreen extends AbstractContainerScreen<CoreMenu> {
     String running(CompoundTag workshop) {
         int online = workshop.getInt("online");
         if (served(workshop) || online > 0) return workshop.contains("running") ? t("online") : t("rows", online, workshop.getInt("rows"));
+        return lacking();
+    }
+    /** What keeps a row from being online. */
+    private String lacking() {
         if (data.getBoolean("connecting")) return t("connecting");
         return t(data.getBoolean("linked") ? "no_channel" : "offline");
     }
@@ -1113,7 +1120,15 @@ public final class CoreScreen extends AbstractContainerScreen<CoreMenu> {
     }
 
     private void providers(GuiGraphics g) {
-        int rows = selected.getInt("rows"), bar = PROVIDERS + below();
+        int rows = selected.getInt("rows"), advanced = selected.getInt("advanced"), bar = PROVIDERS + below();
+        boolean blocking = selected.getBoolean("blocking");
+        if (advanced > 0) {
+            int plain = rows - advanced, online = selected.getInt("online");
+            providers(g, RX, bar, AEBlocks.PATTERN_PROVIDER.stack(), 0, Math.min(online, plain), plain);
+            providers(g, RX + 68, bar, Advanced.provider(), 1, Math.max(0, online - plain), advanced);
+            blocking(g, RX + 136, bar, 44, blocking);
+            return;
+        }
         g.renderItem(AEBlocks.PATTERN_PROVIDER.stack(), RX + 1, bar - 1);
         if (rows == 0) text(g, t("no_provider"), RX + 20, bar + 3, 65, MUTED);
         else text(g, running(selected), RX + 20, bar + 3, 65, served(selected) ? GOOD : offline());
@@ -1127,25 +1142,51 @@ public final class CoreScreen extends AbstractContainerScreen<CoreMenu> {
             auto.state(g);
             return;
         }
-        boolean blocking = selected.getBoolean("blocking");
-        btn(g, RX + 126, bar, 54, 14, t("blocking"), blocking, () -> command("blocking", 0));
-        if (over(RX + 126, bar, 54, 14)) {
-            tips.add(Component.literal(t("blocking") + ": " + toggle(blocking)));
+        blocking(g, RX + 126, bar, 54, blocking);
+    }
+    private void blocking(GuiGraphics g, int x, int y, int w, boolean on) {
+        btn(g, x, y, w, 14, t("blocking"), on, () -> command("blocking", 0));
+        if (over(x, y, w, 14)) {
+            tips.add(Component.literal(t("blocking") + ": " + toggle(on)));
             tips.add(tr("blocking_tip"));
         }
     }
 
+    /** One of two kinds next to each other. There is only room for numbers, and the rest is under the pointer. */
+    private void providers(GuiGraphics g, int x, int y, ItemStack provider, int kind, int online, int rows) {
+        boolean gone = provider.isEmpty();
+        g.renderItem(gone ? new ItemStack(Items.BARRIER) : provider, x - 1, y - 1);
+        String count = online + "/" + rows;
+        // From a hundred rows on there is no room for both numbers, but the colour says whether that is all of them.
+        text(g, font.width(count) > 30 ? "" + online : count, x + 15, y + 3, 30, rows == 0 ? MUTED : online == rows ? GOOD : offline());
+        btn(g, x + 45, y, 10, 14, "+", false, gone ? null : () -> command("provider", kind, 1, mark()));
+        btn(g, x + 56, y, 10, 14, "-", false, gone || rows == 0 ? null : () -> command("provider", kind, -1, ""));
+        if (!over(x, y, 66, 14)) return;
+        if (gone) {
+            tips.add(tr("advanced_gone"));
+            return;
+        }
+        tips.add(provider.getHoverName());
+        tips.add(Component.literal(rows == 0 ? t("no_provider") : online > 0 ? t("rows", online, rows) : lacking()));
+        if (over(x + 56, y, 10, 14)) {
+            tips.add(tr("provider_take"));
+            return;
+        }
+        tips.add(kind == 0 ? tr("provider_info") : tr("advanced_info"));
+        source();
+    }
+
     private void patterns(GuiGraphics g) {
         int online = selected.getInt("online");
-        int visible = Math.min(entries.size(), rows.patterns() * 9);
+        int visible = Math.min(entries.size(), rows.patterns() * 9), plain = selected.getInt("rows") - selected.getInt("advanced");
         for (int i = 0; i < visible; i++) {
             int row = page + i / 9, index = row * 9 + i % 9;
             int x = RX + (i % 9) * 18, y = PY + below() + (i / 9) * ROW;
-            boolean active = row < online;
+            boolean active = row < online, advanced = row >= plain;
             if (i % 9 == 0) rect(g, RX + 164, y + 1, 2, 16, active ? GOOD_BAR : offlineBar());
             var entry = entries.getCompound(i);
             ItemStack item = icon(entry);
-            boolean hot = slot(g, x, y, grabbed != null && grabbed.kind == PATTERN && grabbed.index == index);
+            boolean hot = slot(g, x, y, grabbed != null && grabbed.kind == PATTERN && grabbed.index == index, advanced ? TINT : SLOT);
             // By what it makes, as in AE2's own providers.
             ItemStack makes = item.getItem() instanceof EncodedPatternItem pattern ? pattern.getOutput(item) : ItemStack.EMPTY;
             var other = GenericStack.unwrapItemStack(makes);
@@ -1154,8 +1195,12 @@ public final class CoreScreen extends AbstractContainerScreen<CoreMenu> {
             finder.fade(g, Finder.Place.PATTERN, index, x, y);
             if (hot) {
                 if (entry.getBoolean("large")) tips.add(tr("large"));
-                else if (!item.isEmpty()) tips.addAll(getTooltipFromItem(minecraft, item));
-                if (!item.isEmpty()) tips.add(tr("pattern_drag"));
+                else if (!item.isEmpty() && Workshop.lost(item) == null) tips.addAll(getTooltipFromItem(minecraft, item));
+                if ((Object) Workshop.lost(item) instanceof CompoundTag saved) {
+                    tips.add(Component.literal(saved.getString("id")));
+                    tips.add(AppliedWorkshops.message("pattern_lost"));
+                } else if (!item.isEmpty()) tips.add(tr("pattern_drag"));
+                else if (advanced) tips.add(tr("advanced_slot"));
                 tips.add(tr("pattern_info"));
                 tips.add(tr("row", row + 1, state(active)));
             }
@@ -1165,6 +1210,7 @@ public final class CoreScreen extends AbstractContainerScreen<CoreMenu> {
                 }
             }, null, index, PATTERN);
         }
+        if (plain > page && plain < page + visible / 9) rect(g, RX, PY + below() + (plain - page) * ROW - 1, 9 * 18, 2, VIOLET);
         scrollbar(g, PY + below(), rows.patterns() * ROW, 15, page, last, this::scroll);
     }
 
@@ -1430,9 +1476,10 @@ public final class CoreScreen extends AbstractContainerScreen<CoreMenu> {
         hit(x, y, 12, height, () -> jump.accept(Math.round((Mth.floor(my) - y - thumb / 2F) * end / travel)), null, -1, NONE);
     }
 
-    boolean slot(GuiGraphics g, int x, int y, boolean marked) {
+    boolean slot(GuiGraphics g, int x, int y, boolean marked) { return slot(g, x, y, marked, SLOT); }
+    private boolean slot(GuiGraphics g, int x, int y, boolean marked, int fill) {
         boolean hot = over(x, y, 18, 18);
-        sunk(g, x, y, 18, 18, marked ? SELECT : SLOT);
+        sunk(g, x, y, 18, 18, marked ? SELECT : fill);
         if (hot && x < W && y < CoreMenu.INV_Y - 1 + down()) rect(g, x + 1, y + 1, 16, 16, 0x80ffffff);
         return hot;
     }

@@ -1,0 +1,6 @@
+{
+  "name": "Test Still",
+  "controllerIds": "mm:aw_still",
+  "layout": [["GCH"]],
+  "key": { "G": { "port": "mm:aw_pipe", "input": true }, "H": { "port": "mm:aw_pipe", "input": false } }
+}

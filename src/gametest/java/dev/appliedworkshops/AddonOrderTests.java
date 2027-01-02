@@ -152,7 +152,8 @@ public final class AddonOrderTests {
 
     @GameTest(template = "empty", timeoutTicks = 1200)
     public static void gasForSlurry(GameTestHelper h) {
-        onCopy(h, "mekanism:chemical_dissolution_chamber", List.of("3 minecraft:raw_iron", "gas 100 mekanism:sulfuric_acid"), List.of("slurry 2000 mekanism:dirty_iron"));
+        // It takes one a tick, but only on average. With no more than a hundred it runs dry just before the end, one time in eight.
+        onCopy(h, "mekanism:chemical_dissolution_chamber", List.of("3 minecraft:raw_iron", "gas 200 mekanism:sulfuric_acid"), List.of("slurry 2000 mekanism:dirty_iron"));
     }
 
     @GameTest(template = "empty", timeoutTicks = 1200)

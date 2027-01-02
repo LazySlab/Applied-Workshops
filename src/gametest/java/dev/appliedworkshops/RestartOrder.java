@@ -1,4 +1,7 @@
 package dev.appliedworkshops;
+import static dev.appliedworkshops.AdvancedRowsTests.COAL;
+import static dev.appliedworkshops.AdvancedRowsTests.INGOT;
+import static dev.appliedworkshops.AdvancedRowsTests.IRON;
 import static dev.appliedworkshops.AeOrderRig.GRAVEL;
 import static dev.appliedworkshops.AeOrderRig.SAND;
 
@@ -11,6 +14,7 @@ import appeng.api.networking.crafting.CalculationStrategy;
 import appeng.api.networking.crafting.ICraftingLink;
 import appeng.api.networking.crafting.ICraftingPlan;
 import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 import appeng.blockentity.misc.InscriberBlockEntity;
@@ -19,18 +23,23 @@ import appeng.core.definitions.AEBlocks;
 import appeng.core.definitions.AEItems;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
 import com.mojang.authlib.GameProfile;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import mekanism.common.registries.MekanismBlocks;
 import mekanism.common.tile.machine.TileEntityEnrichmentChamber;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.common.util.FakePlayer;
 
 /** Separate owner, room and ME grid in the restart suite's forced home chunk. */
@@ -46,6 +55,9 @@ final class RestartOrder {
     private ICraftingLink link;
     private boolean powered;
     private boolean sawPressWork;
+    /** What waits for a furnace with something else in its slots, and by which sides it is to go in. */
+    private List<GenericStack> line = List.of(Cpu.of(IRON, 1), Cpu.of(COAL, 3));
+    private Map<AEKey, Direction> sides = Map.of(IRON, Direction.UP, COAL, Direction.NORTH);
 
     RestartOrder(GameTestHelper h, BlockPos pos) {
         this.h = h;
@@ -74,6 +86,10 @@ final class RestartOrder {
             printing.patterns.set(0, PatternDetailsHelper.encodeProcessingPattern(
                     new GenericStack[] {new GenericStack(PRESS, 1), new GenericStack(GOLD, 1)}, new GenericStack[] {new GenericStack(PRINT, 1)}));
         }
+        var sided = new Workshop("By its sides");
+        core().room().workshops.add(sided);
+        sided.add(true);
+        sided.patterns.set(0, AdvancedRowsTests.pattern(Cpu.of(INGOT, 1), sides, Cpu.of(IRON, 1), Cpu.of(COAL, 3)));
         core().changed();
         home.setBlockAndUpdate(pos.above(), MekanismBlocks.ENRICHMENT_CHAMBER.getBlock().defaultBlockState());
         home.setBlockAndUpdate(pos.east(2).south(), AEBlocks.CREATIVE_ENERGY_CELL.block().defaultBlockState());
@@ -92,6 +108,12 @@ final class RestartOrder {
                 error = MachineMover.upload(core(), printing(), owner);
                 h.assertTrue(error == null, "Restart inscriber upload failed: " + error);
             }
+            home.setBlockAndUpdate(pos.above(), Blocks.FURNACE.defaultBlockState());
+            error = MachineMover.upload(core(), sided, owner);
+            h.assertTrue(error == null, "Restart furnace upload failed: " + error);
+            for (int slot = 0; slot < 2; slot++) furnace().setItem(slot, new ItemStack(Items.COBBLESTONE));
+            sided.machines.get(0).whole.queue(line, sides);
+            core().changed();
         }).thenWaitUntil(this::ready).thenExecute(() -> {
             if (testPress) {
                 var keys = new KeyCounter[] {new KeyCounter(), new KeyCounter()};
@@ -126,7 +148,7 @@ final class RestartOrder {
 
     String identity() {
         return core().room().id + " " + machine().id + " " + cpu().craftingLogic.getLastLink().getCraftingID()
-                + (testPress ? " " + printing().id + " " + printing().machines.get(0).id : "");
+                + " " + sided().id + " " + sided().machines.get(0).id + (testPress ? " " + printing().id + " " + printing().machines.get(0).id : "");
     }
 
     GameTestSequence processPastCheckpoint(GameTestSequence sequence, Runnable checkpoint) {
@@ -143,6 +165,23 @@ final class RestartOrder {
                 });
     }
 
+    /** The line has moved on since the world was saved, and only the core's own chunk knows. */
+    void goneOn() {
+        line = List.of(Cpu.of(IRON, 2), Cpu.of(COAL, 5));
+        sides = Map.of(IRON, Direction.UP, COAL, Direction.WEST);
+    }
+    void moveOn() {
+        goneOn();
+        var part = sided().machines.get(0).whole;
+        part.clear();
+        part.queue(line, sides);
+    }
+    private void inLine() {
+        var part = sided().machines.get(0).whole;
+        h.assertTrue(sided().advanced == 1 && part.pending.equals(line) && part.sides.equals(sides) && furnace().countItem(Items.COBBLESTONE) == 2,
+                "Expected " + line + " by " + sides + "; got " + part.pending + " by " + part.sides + ", rows " + sided().advanced);
+    }
+
     int progress() { return chamber().getOperatingTicks(); }
 
     GameTestSequence resume(GameTestSequence sequence, String expected, int savedProgress) {
@@ -155,6 +194,7 @@ final class RestartOrder {
         sequence.thenWaitUntil(this::ready);
         if (testPress) sequence.thenExecute(this::blocked).thenIdle(25);
         sequence.thenExecute(() -> {
+            link = cpu().craftingLogic.getLastLink();
             if (savedProgress == 0) blocked();
             else {
                 h.assertTrue(cpu().isBusy() && cpu().craftingLogic.getWaitingFor(GRAVEL) == 1
@@ -162,7 +202,8 @@ final class RestartOrder {
                 counts(1, 0);
             }
             h.assertTrue(identity().equals(expected), "Room, machine or AE2 job replaced during restart");
-            link = cpu().craftingLogic.getLastLink();
+            inLine();
+            furnace().clearContent();
             powered = true;
             if (testPress) for (int i = 0; i < 6; i++) printing().faces[i] |= 64;
             core().changed();
@@ -177,6 +218,8 @@ final class RestartOrder {
     private InscriberBlockEntity inscriber() {
         return (InscriberBlockEntity) Machine.level(home).getBlockEntity(printing().machines.get(0).pos);
     }
+    private Workshop sided() { return core().room().workshops.get(core().room().workshops.size() - 1); }
+    private Container furnace() { return (Container) Machine.level(home).getBlockEntity(sided().machines.get(0).pos); }
     private Machine machine() { return shop().machines.get(0); }
     private DriveBlockEntity drive() { return (DriveBlockEntity) home.getBlockEntity(pos.east(2)); }
     private IGrid grid() { return drive().getMainNode().getGrid(); }
@@ -238,6 +281,7 @@ final class RestartOrder {
                 "Chamber not stalled without power");
         counts(1, 0);
         if (testPress) checkPress(false);
+        if (!powered) inLine();
     }
 
     private void returned() {
@@ -247,6 +291,11 @@ final class RestartOrder {
                 && grid().getCraftingService().getRequestedAmount(GRAVEL) == 0, "Restart order not completed");
         counts(0, 1);
         if (testPress) checkPress(true);
+        // One coal burns, and the others stay beside the fire. From above they would be in the way of the iron.
+        var stock = grid().getStorageService().getInventory().getAvailableStacks();
+        h.assertTrue(stock.get(INGOT) == line.get(0).amount() && stock.get(IRON) == 0 && stock.get(COAL) == 0 && sided().pending().isEmpty() && sided().machines.get(0).whole.sides.isEmpty()
+                && furnace().getItem(0).isEmpty() && furnace().getItem(1).is(Items.COAL) && furnace().getItem(1).getCount() == line.get(line.size() - 1).amount() - 1 && furnace().getItem(2).isEmpty(),
+                "Of " + line + ": in the furnace " + furnace().getItem(0) + ", " + furnace().getItem(1) + ", " + furnace().getItem(2) + ", in line " + sided().pending() + ", in ME " + stock.get(INGOT) + " ingots, " + stock.get(IRON) + " iron, " + stock.get(COAL) + " coal");
     }
 
     private void counts(int sand, int gravel) {
